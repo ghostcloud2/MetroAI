@@ -1,4 +1,15 @@
 export const voicePath = '/api/voice';
+export const voiceStatusPath = '/api/voice/status';
+
+export type VoiceStatus = {
+  provider: 'local' | 'gemini' | 'unavailable';
+  microphone: boolean;
+  text: boolean;
+  spokenLanguages: readonly string[];
+  outputLanguages: readonly string[];
+  recognition?: string;
+  synthesis?: string;
+};
 
 const languages = {
   auto: 'the language used by the passenger',
@@ -34,9 +45,10 @@ export type VoiceClientMessage =
   | { type: 'text'; text: string };
 
 export type VoiceServerMessage =
-  | { type: 'ready' | 'reconnecting' | 'interrupted' | 'turn-complete' }
+  | { type: 'ready' | 'reconnecting' | 'thinking' | 'interrupted' | 'turn-complete' }
   | { type: 'error'; message: string }
   | { type: 'caption'; speaker: 'passenger' | 'assistant'; text: string; finished: boolean }
+  | { type: 'panel'; panel: 'times' | 'tickets' | 'help' }
   | { type: 'station'; stationId: string }
   | { type: 'journey'; originId: string; destinationId: string };
 

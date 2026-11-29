@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 
 export function offlineShell(): Plugin {
@@ -15,8 +16,12 @@ export function offlineShell(): Plugin {
           const result = bundle[name]
           edition.update(result.type === 'asset' ? result.source : result.code)
         }
+        const publicAssets = ['/models/metroai-guide.webp', '/maps/doha-basemap.geojson']
+        for (const asset of publicAssets) {
+          edition.update(readFileSync(new URL(`../public${asset}`, import.meta.url)))
+        }
         const cache = JSON.stringify(`metroai-shell-${edition.digest('hex').slice(0, 16)}`)
-        const assets = JSON.stringify([...new Set(['/index.html', ...files.map(file => `/${file}`)])])
+        const assets = JSON.stringify([...new Set(['/index.html', ...publicAssets, ...files.map(file => `/${file}`)])])
         this.emitFile({ type: 'asset', fileName: 'offline.js', source: `
 const cache = ${cache};
 const assets = new Set(${assets});

@@ -10,6 +10,7 @@ type VoiceOptions = {
   getToken?: () => Promise<string | undefined>;
   onMapStation?: (stationId: string) => void;
   onJourney?: (originId: string, destinationId: string) => void;
+  onPanel?: (panel: 'times' | 'tickets' | 'help') => void;
 };
 
 type VoiceSession = {
@@ -243,6 +244,9 @@ export function useVoice(options: VoiceOptions = {}) {
             setMouthLevel(0);
             setState('listening');
             break;
+          case 'thinking':
+            if (!playback.size) setState('thinking');
+            break;
           case 'turn-complete':
             serverTurnComplete = true;
             captionFinished.passenger = true;
@@ -263,6 +267,9 @@ export function useVoice(options: VoiceOptions = {}) {
           }
           case 'station':
             optionsRef.current.onMapStation?.(message.stationId);
+            break;
+          case 'panel':
+            optionsRef.current.onPanel?.(message.panel);
             break;
           case 'journey':
             optionsRef.current.onJourney?.(message.originId, message.destinationId);

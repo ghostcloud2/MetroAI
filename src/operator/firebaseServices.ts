@@ -7,14 +7,14 @@ import {
   initializeAuth,
 } from 'firebase/auth'
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore'
-import { firebaseConfigured } from './firebase'
+import { firebaseConfigured, firebaseEmulated } from './firebase'
 
 export type Device = 'kiosk' | 'operator'
 
 function initializeServices(device: Device) {
   if (!firebaseConfigured) throw new Error('Firebase is unavailable')
 
-  const name = `metroai-${device}`
+  const name = firebaseEmulated ? `metroai-demo-${device}` : `metroai-${device}`
   const existing = getApps().find((app) => app.name === name)
   const app = existing ?? initializeApp(
     {
@@ -31,8 +31,8 @@ function initializeServices(device: Device) {
   })
   const db = getFirestore(app)
 
-  if (!existing && import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099')
+  if (!existing && firebaseEmulated) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
     connectFirestoreEmulator(db, '127.0.0.1', 8089)
   }
 

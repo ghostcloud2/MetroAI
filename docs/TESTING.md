@@ -39,3 +39,10 @@ Tested on Node 24.22.3 with Chromium and software WebGL on 2026-11-28.
 | npm audit | Zero reported dependency vulnerabilities at verification time |
 | Accessibility automation | Zero axe WCAG A/AA and WCAG 2.1 AA violations on the tested kiosk landing screen |
 | MediaPipe and GLB browser check | Real local inference with generated video and a test GLB. Physical hardware was unavailable. |
+
+
+## Local speech and graphics
+
+With the [local speech engines installed](VOICE.md#run-local-speech), Chromium used a synthetic microphone recording to ask about ticket prices. The running Node service recognized the question with Whisper, opened fare guidance, and returned Piper audio. The portrait entered its speaking state during playback.
+
+Chromium with WebGL disabled verified the Canvas 2D portrait, portrait coverage, the local map, keyboard station selection and zoom. The no-WebGL path renders the same bundled streets, landmarks and route data, including the seven-line legend and its service statuses. Both renderers retain OpenStreetMap attribution.

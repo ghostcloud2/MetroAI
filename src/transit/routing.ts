@@ -75,15 +75,16 @@ function buildGraph(): ReadonlyMap<string, readonly ServiceStop[]> {
 
   for (const line of lines) {
     for (const pattern of line.patterns.filter(pattern => pattern.status === 'open')) {
-      const directions = [pattern.stationIds, [...pattern.stationIds].reverse()]
-      for (const stops of directions) {
+      const stoppingAt = pattern.stationIds.filter(stationId => !pattern.nonStoppingStationIds?.includes(stationId))
+      const directions = pattern.direction === 'one-way' ? [stoppingAt] : [stoppingAt, [...stoppingAt].reverse()]
+      for (const [direction, stops] of directions.entries()) {
         const directionId = stops.at(-1)
         if (!directionId) continue
 
         let previousStop: ServiceStop | undefined
-        for (const stationId of stops) {
+        for (const [index, stationId] of stops.entries()) {
           const stop: ServiceStop = {
-            id: [pattern.id, directionId, stationId].join(':'),
+            id: [pattern.id, direction, index].join(':'),
             stationId,
             lineId: line.id,
             patternId: pattern.id,

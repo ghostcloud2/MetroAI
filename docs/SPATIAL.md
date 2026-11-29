@@ -1,10 +1,14 @@
 # Spatial scene and local presence
 
-The kiosk renders an original, procedural digital guide and station environment in WebGL through React Three Fiber, Drei and Three.js. The guide uses a hierarchical rig with independently controlled head, eyes, brows, shoulders, elbows and hands. Its interaction states drive eye and head movement, blinking, breathing, expression and gestures. Speaking uses the measured playback envelope to animate the jaw and lips. Phoneme-specific visemes and photorealistic facial motion remain pending. Touch and keyboard controls remain available if WebGL is unavailable.
+The default guide uses an original, AI-generated portrait of a fictional woman. The same-origin WebP is rendered through Canvas 2D, which supports the shared kiosk preview with WebGL disabled. The portrait fills approximately three-quarters of the landscape stage. Portrait and mobile layouts place it above passenger controls.
+
+The renderer animates breathing, blinking, subtle head motion and speaking. Playback amplitude drives the mouth, and local pointer or presence information guides subtle orientation. Reduced-motion mode removes idle movement. The portrait uses deformation of a single image. A replacement portrait needs matching dimensions and recalibrated landmarks in `src/spatial/portraitMotion.ts`. Phoneme-specific visemes and video tracking remain pending.
+
+The optional WebGL scene uses React Three Fiber, Drei and Three.js for a rigged GLB guide. The procedural WebGL guide provides a fallback if the image or configured model cannot be loaded. Touch and keyboard controls remain accessible when graphics are unavailable.
 
 ## Replace the development guide
 
-Select a GLB whose rights cover your deployment, including embedded textures, models and animations. Record its source, copyright, permitted uses and license in your deployment inventory. Export a self-contained GLB facing positive Z with feet on the ground. Place it under `public/avatars/`, set `VITE_AVATAR_GLB=/avatars/guide.glb` and rebuild. The loader normalizes the height and ground plane. A failed load falls back to the development guide.
+Select a GLB whose rights cover your deployment, including embedded textures, models and animations. Record its source, copyright, permitted uses and license in your deployment inventory. Export a self-contained GLB facing positive Z with feet on the ground. Place it under `public/avatars/`, set `VITE_AVATAR_GLB=/avatars/guide.glb` and rebuild. The loader normalizes the height and ground plane. A failed GLB load uses the procedural WebGL guide.
 
 The recommended clips are `Idle`, `Welcome`, `Listen`, `Think`, `Speak` and `Point`. Names are case-insensitive. Welcome and Point are single gestures. Other clips loop and blend over 260 ms. Provide `jawOpen` or `MouthOpen` and `eyeBlink` or `Blink` morph targets. Use a node named `HeadGaze` or `head_gaze` for additive horizontal gaze and leave that node unkeyed in your clips. Leave the two runtime-controlled morphs unkeyed as well. Use native GLB geometry and browser-readable textures. External Draco and Meshopt decoders are disabled. Review all states with reduced motion on and off before deployment.
 

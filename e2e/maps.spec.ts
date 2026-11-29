@@ -17,7 +17,7 @@ test('station search, MapLibre themes and QR handover preserve the journey', asy
   await expect(planner.getByText('Msheireb to Hamad International Airport T1', { exact: true })).toBeVisible()
   await expect(planner.getByText('5 stops · Direct')).toBeVisible()
   await expect(planner.locator('canvas.maplibregl-canvas')).toBeVisible()
-  await expect(planner.locator('[data-map-ready="true"]')).toBeVisible()
+  await expect(planner.locator('[data-map-ready="true"][data-osm-basemap="true"]')).toBeVisible()
   await expect(planner.getByText(/Local rail map/)).toBeVisible()
   await planner.getByRole('button', { name: 'Switch map to day theme' }).click()
   await expect(planner.getByRole('button', { name: 'Switch map to night theme' })).toBeVisible()

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  fareGuidance, getServiceNotices, getStation, lines, operatingHours, planAlternatives, planJourney,
+  fareGuidance, getLine, getServiceNotices, getStation, lines, operatingHours, planAlternatives, planJourney,
   searchStations, stations, unavailableDepartureProvider, unavailableDepartures,
 } from './index'
 
 describe('Qatar Rail network snapshot', () => {
   it('covers 37 distinct metro stations and six open tram stations', () => {
     expect(stations.filter(station => station.network === 'metro')).toHaveLength(37)
+    expect(stations.filter(station => station.network === 'tram')).toHaveLength(25)
     expect(stations.filter(station => station.network === 'tram' && station.status === 'open')).toHaveLength(6)
     expect(new Set(stations.map(station => station.id)).size).toBe(stations.length)
     for (const line of lines) {
@@ -16,6 +17,33 @@ describe('Qatar Rail network snapshot', () => {
         }
       }
     }
+  })
+
+  it('represents each of the seven lines with a published service status', () => {
+    expect(lines.map(line => [line.id, line.patterns.map(pattern => pattern.status)])).toEqual([
+      ['red', ['open', 'open']],
+      ['green', ['open', 'open']],
+      ['gold', ['open']],
+      ['orange', ['open', 'suspended']],
+      ['pink', ['suspended']],
+      ['turquoise', ['suspended']],
+      ['purple', ['planned']],
+    ])
+  })
+
+  it('includes the planned Purple route and keeps unopened Pink and Turquoise stops planned', () => {
+    expect(getLine('purple')?.patterns[0]).toMatchObject({
+      status: 'planned',
+      stationIds: ['lusail-qnb-tram', 'grand-masjed', 'lusail-boulevard', 'downtown-lusail', 'al-saad-plaza'],
+    })
+    expect(getStation('downtown-lusail')).toMatchObject({ status: 'suspended', lines: ['orange', 'turquoise', 'purple'] })
+    expect(getStation('grand-masjed')).toMatchObject({ status: 'planned', lines: ['turquoise', 'purple'] })
+    expect(getStation('al-saad-plaza')).toMatchObject({ status: 'planned', lines: ['pink', 'purple'] })
+    expect(getLine('turquoise')?.patterns[0]?.stationIds.slice(-3)).toEqual([
+      'lusail-stadium', 'grand-masjed', 'lusail-qnb-tram',
+    ])
+    expect(planJourney('legtaifiya-tram', 'grand-masjed')).toBeNull()
+    expect(planJourney('legtaifiya-tram', 'al-saad-plaza')).toBeNull()
   })
 
   it('finds stations by Arabic, Latin aliases and destination names', () => {

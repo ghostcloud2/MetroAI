@@ -31,6 +31,7 @@
 .operator-shell h2 { font-size: 1.35rem; }
 .operator-shell h3 { margin-block: 0 .85rem; font-size: 1.15rem; }
 .operator-shell p { margin-block: .65rem; }
+.operator-shell .operator-demo { color: #ffdbb6; }
 .operator-shell p:empty { display: none; }
 .operator-shell a { color: #bbdefe; text-decoration: underline; }
 

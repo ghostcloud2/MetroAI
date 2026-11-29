@@ -2,11 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { LngLatBounds, Map as MapInstance, NavigationControl, setWorkerCount, setWorkerUrl } from 'maplibre-gl'
 import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection, LineString } from 'geojson'
-import type { Journey } from '../transit'
+import type { Journey, LineId } from '../transit'
 import { getJourneyCoordinates, journeyGeometry, networkGeometry, stationGeometry } from './geometry'
 import { stationLocations } from './stationLocations'
 import type { WalkingRoute } from './walking'
 import { getMapCopy } from './copy'
+import { LocalStationMap } from './LocalStationMap'
+import { emptyBasemap, loadBasemap, mapColors } from './basemap'
+import type { Basemap, MapTheme } from './basemap'
+import { addBasemap, basemapSource, showBasemapLabels } from './webglBasemap'
+import { RailLegend } from './RailLegend'
 import coastline from './coastline.json'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
@@ -14,7 +19,6 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 setWorkerUrl(mapWorkerUrl)
 setWorkerCount(1)
 
-type Theme = 'night' | 'day'
 type MapState = 'loading' | 'local' | 'provider' | 'unavailable'
 
 interface StationMapProps {
@@ -30,10 +34,25 @@ const routeSource = 'metroai-journey'
 const walkingSource = 'metroai-walking'
 const stationLayer = 'metroai-station-marker'
 const routeGlow = 'metroai-journey-glow'
+const railStatuses = ['planned', 'suspended', 'open'] as const
+const railSource = 'metroai-network'
+const hasSchematicTracks = networkGeometry.features.some((feature) => feature.properties.quality === 'schematic')
 const attribution = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
 const emptyLineCollection: FeatureCollection<LineString> = { type: 'FeatureCollection', features: [] }
+const networkBounds = stationGeometry.features.reduce((bounds, feature) => {
+  const [longitude, latitude] = feature.geometry.coordinates
+  return bounds.extend([longitude, latitude])
+}, new LngLatBounds())
 
-function localStyle(theme: Theme): StyleSpecification {
+function fitNetwork(map: MapInstance, animate = false) {
+  map.fitBounds(networkBounds, {
+    padding: 27,
+    maxZoom: 11.8,
+    duration: animate && !window.matchMedia(motionSetting).matches ? 550 : 0,
+  })
+}
+
+function localStyle(theme: MapTheme): StyleSpecification {
   return {
     version: 8,
     metadata: { 'metroai:local': true, 'metroai:theme': theme },
@@ -41,12 +60,12 @@ function localStyle(theme: Theme): StyleSpecification {
     layers: [{
       id: 'metroai-background',
       type: 'background',
-      paint: { 'background-color': theme === 'night' ? '#0b1426' : '#eaf0f7' },
+      paint: { 'background-color': mapColors[theme].land },
     }],
   }
 }
 
-function providerStyle(theme: Theme): string | undefined {
+function providerStyle(theme: MapTheme): string | undefined {
   const value = (theme === 'night' ? import.meta.env.VITE_MAP_STYLE_NIGHT : import.meta.env.VITE_MAP_STYLE_DAY)?.trim()
   if (!value) return undefined
 
@@ -58,12 +77,13 @@ function providerStyle(theme: Theme): string | undefined {
   }
 }
 
-function addLayers(map: MapInstance, theme: Theme, local: boolean) {
+function addLayers(map: MapInstance, theme: MapTheme, local: boolean) {
   if (local) {
+    addBasemap(map, theme)
     map.addSource('metroai-shore', { type: 'geojson', data: coastline as FeatureCollection<LineString>, attribution })
     map.addLayer({
       id: 'metroai-shore', source: 'metroai-shore', type: 'line',
-      paint: { 'line-color': theme === 'night' ? '#2d5974' : '#7098b2', 'line-width': 1.5 },
+      paint: { 'line-color': mapColors[theme].coast, 'line-width': 1 },
     })
   } else {
     const source = import.meta.env.VITE_MAP_BUILDING_SOURCE?.trim()
@@ -81,18 +101,20 @@ function addLayers(map: MapInstance, theme: Theme, local: boolean) {
     }
   }
 
-  map.addSource('metroai-network', { type: 'geojson', data: networkGeometry, attribution })
-  for (const active of [false, true]) {
+  map.addSource(railSource, { type: 'geojson', data: networkGeometry, attribution })
+  for (const status of railStatuses) {
+    const active = status === 'open'
     map.addLayer({
-      id: `metroai-network-${active ? 'open' : 'limited'}`,
-      source: 'metroai-network', type: 'line',
-      filter: [active ? '==' : '!=', ['get', 'status'], 'open'],
+      id: `metroai-network-${status}`,
+      source: railSource, type: 'line',
+      filter: ['==', ['get', 'status'], status],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.5, 15, 4],
-        'line-opacity': active ? (theme === 'night' ? 0.78 : 0.95) : 0.29,
-        ...(!active && { 'line-dasharray': [2, 2] }),
+        'line-width': ['interpolate', ['linear'], ['zoom'], 9, active ? 2.2 : 1.7, 15, active ? 4.6 : 3.3],
+        'line-opacity': active ? 0.92 : 0.74,
+        'line-offset': ['match', ['get', 'lineId'], 'pink', -2.3, 'turquoise', 2.0, 'purple', 1.5, 0],
+        ...(!active && { 'line-dasharray': status === 'planned' ? [0.45, 1.9] : [1.8, 1.4] }),
       },
     })
   }
@@ -124,7 +146,9 @@ function addLayers(map: MapInstance, theme: Theme, local: boolean) {
   map.addLayer({
     id: stationLayer, source: 'metroai-stations', type: 'circle',
     paint: {
-      'circle-radius': ['case', ['get', 'interchange'], 5.5, 3.4],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'],
+        9, ['case', ['get', 'interchange'], 3.3, 2.2],
+        13, ['case', ['get', 'interchange'], 5.5, 3.4]],
       'circle-color': ['get', 'color'],
       'circle-opacity': ['case', ['==', ['get', 'status'], 'open'], 0.96, 0.38],
       'circle-stroke-color': theme === 'night' ? '#e4eafa' : '#1b3248',
@@ -139,11 +163,13 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapInstance | null>(null)
   const selectStation = useRef(onSelectStation)
-  const activeTheme = useRef<Theme>('night')
-  const [theme, setTheme] = useState<Theme>('night')
+  const activeTheme = useRef<MapTheme>('night')
+  const [theme, setTheme] = useState<MapTheme>('night')
   const [rendered, setRendered] = useState(false)
   const [mapState, setMapState] = useState<MapState>('loading')
   const [styleVersion, setStyleVersion] = useState(0)
+  const [basemap, setBasemap] = useState<Basemap>(emptyBasemap)
+  const [hiddenLines, setHiddenLines] = useState<Set<LineId>>(() => new Set())
   selectStation.current = onSelectStation
 
   useEffect(() => {
@@ -188,7 +214,11 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
       setRendered(true)
     })
     map.on('error', (event) => {
-      if (event.error.message.includes('Worker failed to load')) setMapState('unavailable')
+      if (event.error.message.includes('Worker failed to load') && mapRef.current === map) {
+        mapRef.current = null
+        map.remove()
+        setMapState('unavailable')
+      }
     })
     map.on('click', (event) => {
       if (!map.getLayer(stationLayer)) return
@@ -199,8 +229,10 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
     })
 
     return () => {
-      map.remove()
-      mapRef.current = null
+      if (mapRef.current === map) {
+        map.remove()
+        mapRef.current = null
+      }
     }
   }, [copy.mapTitle])
 
@@ -219,7 +251,7 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
     }
 
     const timer = window.setTimeout(() => {
-      if (!map.getLayer(stationLayer)) fallback()
+      if (mapRef.current === map && !map.getLayer(stationLayer)) fallback()
     }, 5000)
     try {
       map.setStyle(provider, { diff: false })
@@ -230,12 +262,45 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
   }, [theme, copy.mapTitle])
 
   useEffect(() => {
+    if (mapState !== 'local' && mapState !== 'unavailable') return
+    let active = true
+    void loadBasemap().then((data) => {
+      if (active) setBasemap(data)
+    }).catch(() => { /* The coastline and rail catalogue can still render. */ })
+    return () => { active = false }
+  }, [mapState])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const source = map.getSource<GeoJSONSource>(basemapSource)
+    if (!source) return
+    source.setData(basemap)
+    const hasDetailedCoast = basemap.features.some((feature) => feature.properties.kind === 'coastline')
+    map.setLayoutProperty('metroai-shore', 'visibility', hasDetailedCoast ? 'none' : 'visible')
+    return showBasemapLabels(map, basemap, arabic, theme)
+  }, [basemap, arabic, theme, styleVersion])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const source = map?.getSource<GeoJSONSource>(railSource)
+    if (!source) return
+    source.setData({
+      ...networkGeometry,
+      features: networkGeometry.features.filter((feature) => !hiddenLines.has(feature.properties.lineId)),
+    })
+  }, [hiddenLines, styleVersion])
+
+  useEffect(() => {
     const map = mapRef.current
     const source = map?.getSource<GeoJSONSource>(routeSource)
     if (!source || !map) return
     source.setData(journeyGeometry(journey))
     const points = getJourneyCoordinates(journey)
-    if (points.length < 2) return
+    if (points.length < 2) {
+      fitNetwork(map)
+      return
+    }
 
     const bounds = points.reduce((extent, point) => extent.extend(point), new LngLatBounds())
     map.fitBounds(bounds, {
@@ -293,18 +358,40 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
     <figure className="station-map">
       <div className="station-map-toolbar">
         <span>{copy.mapLabel}</span>
-        {mapState !== 'unavailable' && <button
-          type="button"
-          onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}
-          aria-label={theme === 'night' ? copy.dayAction : copy.nightAction}
-        >{theme === 'night' ? copy.day : copy.night}</button>}
+        <div className="station-map-toolbar-actions">
+          {mapState !== 'unavailable' && <button type="button" onClick={() => {
+            if (mapRef.current) fitNetwork(mapRef.current, true)
+          }}>{copy.fullNetwork}</button>}
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}
+            aria-label={theme === 'night' ? copy.dayAction : copy.nightAction}
+          >{theme === 'night' ? copy.day : copy.night}</button>
+        </div>
       </div>
-      <div className="station-map-canvas" ref={container} hidden={mapState === 'unavailable'} data-map-ready={rendered} />
-      {mapState === 'unavailable' && <p role="status">{copy.noMap}</p>}
+      <div className="station-map-canvas" ref={container} hidden={mapState === 'unavailable'} data-map-ready={rendered} data-osm-basemap={mapState === 'local' && Boolean(basemap.features.length)} />
+      {mapState === 'unavailable' && <LocalStationMap
+        journey={journey}
+        walking={walking}
+        focusStationId={focusStationId}
+        arabic={arabic}
+        theme={theme}
+        basemap={basemap}
+        hiddenLines={hiddenLines}
+        onSelectStation={onSelectStation}
+      />}
       {mapState === 'loading' && <p className="station-map-loading" role="status">{copy.loadingMap}</p>}
-      {(mapState === 'local' || mapState === 'provider') && <figcaption>
-        {copy.mapGuide} {mapState === 'local' && copy.localMap}
+      {mapState !== 'loading' && <figcaption>
+        {copy.mapGuide}{hasSchematicTracks && ` ${copy.schematicTracks}`} {mapState !== 'provider' && (basemap.features.length ? copy.localMap : copy.localMapLite)}
       </figcaption>}
+      <RailLegend arabic={arabic} hidden={hiddenLines} toggle={(line) => {
+        setHiddenLines((previous) => {
+          const next = new Set(previous)
+          if (next.has(line)) next.delete(line)
+          else next.add(line)
+          return next
+        })
+      }} />
     </figure>
   )
 }

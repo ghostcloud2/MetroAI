@@ -34,6 +34,10 @@ test('microphone consent, AudioWorklet frames, captions and track cleanup', asyn
     };
   });
 
+  await page.route('**/api/voice/status', route => route.fulfill({
+    json: { provider: 'local', microphone: true, text: true, spokenLanguages: ['en'], outputLanguages: ['en'] },
+  }));
+
   let connections = 0;
   let capturedFrameBytes = 0;
   let socketClosed = false;
@@ -60,6 +64,7 @@ test('microphone consent, AudioWorklet frames, captions and track cleanup', asyn
   await page.goto('/');
   await page.getByRole('button', { name: 'Start voice' }).click();
   await expect(page.getByRole('dialog', { name: 'Use the microphone?' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Allow microphone' })).toBeEnabled();
   expect(await page.evaluate(() => window.metroAiTestMedia.requests)).toEqual([]);
   expect(connections).toBe(0);
   await page.getByRole('button', { name: 'Allow microphone' }).click();

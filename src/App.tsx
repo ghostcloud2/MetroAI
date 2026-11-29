@@ -9,6 +9,7 @@ import { readHandoverQuery } from './maps/handover';
 import { usePresence } from './spatial/usePresence';
 import { getStation, searchStations } from './transit';
 import { useVoice } from './voice/useVoice';
+import { voiceStatusPath, type VoiceStatus } from './voice/protocol';
 import type { AvatarState } from './spatial/SpatialScene';
 
 const SpatialScene = lazy(async () => ({ default: (await import('./spatial/SpatialScene')).SpatialScene }));
@@ -21,6 +22,7 @@ const actions = ['journey', 'times', 'tickets', 'help'] as const;
 type Panel = (typeof actions)[number] | 'privacy';
 const touchIdleMs = 4 * 60_000;
 const touchWarningMs = 30_000;
+const unavailableVoice: VoiceStatus = { provider: 'unavailable', microphone: false, text: false, spokenLanguages: [], outputLanguages: [] };
 
 function Clock({ arabic, label }: { arabic: boolean; label: string }) {
   const [now, setNow] = useState(() => new Date());
@@ -64,6 +66,7 @@ export function App() {
   const [focusStationId, setFocusStationId] = useState<string>();
   const [consent, setConsent] = useState(false);
   const [voiceMode, setVoiceMode] = useState<'microphone' | 'text' | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>();
   const [showText, setShowText] = useState(false);
   const [question, setQuestion] = useState('');
   const [localReply, setLocalReply] = useState('');
@@ -100,8 +103,44 @@ export function App() {
     openPanel('journey');
   }, [openPanel]);
 
-  const voice = useVoice({ getToken: getKioskIdToken, onMapStation: showStation, onJourney: startJourney });
+  const voice = useVoice({ getToken: getKioskIdToken, onMapStation: showStation, onJourney: startJourney, onPanel: openPanel });
   const { stop: stopVoice } = voice;
+
+  useEffect(() => {
+    let disposed = false;
+    let active: AbortController | undefined;
+    async function checkVoice() {
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      const timer = window.setTimeout(() => controller.abort(), 4_000);
+      let result = unavailableVoice;
+      try {
+        const response = await fetch(voiceStatusPath, { signal: controller.signal, cache: 'no-store' });
+        if (response.ok) {
+          const data = await response.json() as Partial<VoiceStatus>;
+          if (data && (data.provider === 'local' || data.provider === 'gemini') &&
+              typeof data.microphone === 'boolean' && typeof data.text === 'boolean' &&
+              Array.isArray(data.spokenLanguages) && Array.isArray(data.outputLanguages)) {
+            result = { provider: data.provider, microphone: data.microphone, text: data.text,
+              spokenLanguages: data.spokenLanguages, outputLanguages: data.outputLanguages };
+          }
+        }
+      } catch {
+        // Passenger services remain available when the voice endpoint cannot be reached.
+      } finally {
+        window.clearTimeout(timer);
+        if (!disposed && active === controller) setVoiceStatus(result);
+      }
+    }
+    void checkVoice();
+    window.addEventListener('online', checkVoice);
+    return () => {
+      disposed = true;
+      active?.abort();
+      window.removeEventListener('online', checkVoice);
+    };
+  }, []);
 
   const endSession = useCallback(() => {
     voiceRequest.current += 1;
@@ -208,6 +247,17 @@ export function App() {
   );
   const status = voice.state === 'idle' ? (welcome ? copy.welcome : copy.ready) :
     voice.state === 'listening' && voiceMode === 'text' ? copy.textReady : copy[voice.state];
+  const languageBlocked = voiceStatus?.provider === 'local' && voiceStatus.microphone &&
+    language !== 'auto' && !voiceStatus.spokenLanguages.includes(language);
+  const microphoneReady = !!voiceStatus?.microphone && !languageBlocked;
+  const localVoice = voiceStatus?.provider === 'local' && microphoneReady;
+  let captionNote: string | undefined;
+  if (localVoice && !voiceStatus.outputLanguages.length) captionNote = copy.captionReplies;
+  else if (localVoice && language !== 'auto' && !voiceStatus.outputLanguages.includes(language)) {
+    captionNote = voiceStatus.outputLanguages.includes('en') ? copy.captionsOnly : copy.captionReplies;
+  }
+  const consentDetails = !voiceStatus ? copy.checkingVoice : languageBlocked ? copy.languageUnavailable :
+    !microphoneReady ? copy.microphoneUnavailable : voiceStatus.provider === 'local' ? copy.consentLocal : copy.consentDetails;
 
   function selectLanguage(next: Language) {
     voiceRequest.current += 1;
@@ -229,6 +279,7 @@ export function App() {
   }
 
   function allowMicrophone() {
+    if (!microphoneReady) return;
     voiceRequest.current += 1;
     stopVoice();
     setConsent(false);
@@ -257,6 +308,10 @@ export function App() {
       return;
     }
     setLocalReply('');
+    if (!voiceStatus?.text) {
+      setLocalReply(copy.typedFallback);
+      return;
+    }
     if (voice.sendText(query)) return;
     const request = ++voiceRequest.current;
     setVoiceMode('text');
@@ -325,6 +380,7 @@ export function App() {
               <div className="assistant-status" role="status">
                 <span className={`status-light ${voice.state === 'unavailable' ? 'status-off' : ''}`} />
                 {status}
+                {localVoice && <span className="voice-provider">{copy.localVoice}</span>}
               </div>
               <h1 id="kiosk-title">{copy.lead} <span>{copy.accent}</span></h1>
               <p className="hero-subtitle">{copy.subtitle}</p>
@@ -347,7 +403,7 @@ export function App() {
                     placeholder={copy.questionExample} autoComplete="off" />
                   <button type="submit" className="quiet-button">{copy.send}</button>
                 </div>
-                <small>{arabic ? 'قد تُرسل الأسئلة العامة إلى Google Gemini.' : 'General questions may be sent to Google Gemini.'}</small>
+                <small>{voiceStatus?.provider === 'gemini' ? copy.cloudQuestions : copy.localQuestions}</small>
               </form>
               {(caption.passenger || caption.assistant || localReply) && (
                 <div className="caption-box" role="region" aria-label={copy.caption}>
@@ -356,24 +412,23 @@ export function App() {
                 </div>
               )}
             </div>
+            <nav className="service-grid grid gap-3" aria-label={copy.services}>
+              {actions.map((action) => (
+                <button key={action} className={`service-card service-${action}`} type="button"
+                  ref={(element) => { buttons.current[action] = element; }}
+                  aria-expanded={panel === action} aria-controls="passenger-panel"
+                  aria-labelledby={`service-${action}-title`} aria-describedby={`service-${action}-details`}
+                  onClick={() => panel === action ? closePanel() : openPanel(action)}>
+                  <span className="service-icon"><KioskIcon name={action} /></span>
+                  <span className="service-copy">
+                    <strong id={`service-${action}-title`}>{copy[action]}</strong>
+                    <small id={`service-${action}-details`}>{copy[`${action}Note`]}</small>
+                  </span>
+                  <span className="service-arrow"><KioskIcon name="arrow" size={19} /></span>
+                </button>
+              ))}
+            </nav>
           </section>
-
-          <nav className="service-grid grid gap-3" aria-label={copy.services}>
-            {actions.map((action) => (
-              <button key={action} className={`service-card service-${action}`} type="button"
-                ref={(element) => { buttons.current[action] = element; }}
-                aria-expanded={panel === action} aria-controls="passenger-panel"
-                aria-labelledby={`service-${action}-title`} aria-describedby={`service-${action}-details`}
-                onClick={() => panel === action ? closePanel() : openPanel(action)}>
-                <span className="service-icon"><KioskIcon name={action} /></span>
-                <span className="service-copy">
-                  <strong id={`service-${action}-title`}>{copy[action]}</strong>
-                  <small id={`service-${action}-details`}>{copy[`${action}Note`]}</small>
-                </span>
-                <span className="service-arrow"><KioskIcon name="arrow" size={19} /></span>
-              </button>
-            ))}
-          </nav>
 
           {firebaseConfigured && <Suspense fallback={null}><KioskAnnouncements /></Suspense>}
 
@@ -442,14 +497,23 @@ export function App() {
         </div>
       )}
 
-      <dialog ref={dialog} className="consent-dialog" aria-labelledby="consent-title" onCancel={() => setConsent(false)}>
+      <dialog ref={dialog} className="consent-dialog" aria-labelledby="consent-title" aria-describedby="consent-details" onCancel={() => setConsent(false)}>
         <form method="dialog">
           <span className="consent-symbol"><KioskIcon name="mic" /></span>
           <h2 id="consent-title">{copy.consentTitle}</h2>
-          <p>{copy.consentDetails}</p>
+          <p id="consent-details">{consentDetails}</p>
+          {captionNote && <p className="consent-note">{captionNote}</p>}
           <div className="dialog-actions">
             <button type="button" className="quiet-button" autoFocus onClick={() => setConsent(false)}>{copy.cancel}</button>
-            <button type="button" className="primary-action" onClick={allowMicrophone}>{copy.consent}</button>
+            {voiceStatus && !microphoneReady ? (
+              <button type="button" className="primary-action" onClick={() => {
+                setConsent(false);
+                setShowText(true);
+                window.requestAnimationFrame(() => questionInput.current?.focus());
+              }}>{copy.type}</button>
+            ) : (
+              <button type="button" className="primary-action" disabled={!microphoneReady} onClick={allowMicrophone}>{copy.consent}</button>
+            )}
           </div>
         </form>
       </dialog>

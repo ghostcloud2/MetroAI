@@ -4,7 +4,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'coverage/**', 'playwright-report/**', 'test-results/**', 'public/models/**', 'public/mediapipe/**', 'public/presence/**', 'public/vendor/**'] },
+  { ignores: ['.metroai-local/**', 'dist/**', 'coverage/**', 'playwright-report/**', 'test-results/**', 'public/models/**', 'public/mediapipe/**', 'public/presence/**', 'public/vendor/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

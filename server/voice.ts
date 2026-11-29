@@ -10,8 +10,9 @@ import {
   type Session,
 } from '@google/genai';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import type { LocalVoiceProvider, LocalVoiceSession } from './localVoice';
 import {
-  languageName, maxVoiceTextLength, voicePath,
+  languageName, maxVoiceTextLength, normalizeLanguage, voicePath,
   type VoiceClientMessage, type VoiceServerMessage,
 } from '../src/voice/protocol';
 
@@ -31,6 +32,7 @@ export type VoiceServerOptions = {
   tools?: VoiceTools;
   apiKey?: string;
   model?: string;
+  localProvider?: LocalVoiceProvider;
 };
 
 const maxSessions = 12;
@@ -211,6 +213,7 @@ function bindVoiceConnection(
     ...(tools.getPassengerInfo ? [infoDeclaration] : []),
   ];
   let session: Session | undefined;
+  let localSession: LocalVoiceSession | undefined;
   let waiting: NodeJS.Timeout | undefined;
   let messageWindow = Date.now();
   let audioBytes = 0;
@@ -261,6 +264,8 @@ function bindVoiceConnection(
     handle = undefined;
     session?.close();
     session = undefined;
+    localSession?.close();
+    localSession = undefined;
   });
 
   function sendAudio(audio: Buffer) {
@@ -381,14 +386,15 @@ function bindVoiceConnection(
   }
 
   function forwardAudio(data: RawData) {
-    if (!ready || !microphone || !session || !Buffer.isBuffer(data)
+    if (!ready || !microphone || (!session && !localSession) || !Buffer.isBuffer(data)
       || !data.length || data.length % 2 !== 0) return;
     audioBytes += data.length;
     if (audioBytes > maxAudioBytesPerSecond) {
       fail('Audio input rate exceeded.', 1008);
       return;
     }
-    session.sendRealtimeInput({ audio: { data: data.toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
+    if (localSession) localSession.consumeAudio(data);
+    else session?.sendRealtimeInput({ audio: { data: data.toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
   }
 
   socket.on('message', (data, binary) => {
@@ -417,10 +423,26 @@ function bindVoiceConnection(
         void (async () => {
           const authorized = local || Boolean(message.token && await options.verifyToken?.(message.token));
           if (!authorized) {
-            fail('This kiosk is not authorized to use cloud voice.', 1008);
+            fail(options.localProvider ? 'This kiosk is not authorized to use voice.' : 'This kiosk is not authorized to use cloud voice.', 1008);
             return;
           }
           clearTimeout(authDeadline);
+          if (socket.readyState !== WebSocket.OPEN) return;
+          const provider = options.localProvider;
+          if (provider) {
+            const selectedLanguage = normalizeLanguage(language);
+            if (microphone && (!provider.status.microphone ||
+              (selectedLanguage !== 'auto' && !provider.status.spokenLanguages.includes(selectedLanguage)))) {
+              fail('Local speech recognition is unavailable for this language. Type your question or use the kiosk controls.');
+              return;
+            }
+            localSession = provider.start({
+              microphone, language, send, sendAudio, onActivity: () => { lastActivity = Date.now(); },
+            });
+            ready = true;
+            send({ type: 'ready' });
+            return;
+          }
           const key = options.apiKey || process.env.GEMINI_API_KEY;
           if (key) await connectModel(key);
           else fail('Cloud voice is unavailable. Use the kiosk controls.');
@@ -428,7 +450,7 @@ function bindVoiceConnection(
         return;
       }
       if (message?.type === 'text' && initialized) {
-        if (!ready || !session) return;
+        if (!ready || (!session && !localSession)) return;
         lastActivity = now;
         if (now - textWindow >= 60_000) {
           textCount = 0;
@@ -438,7 +460,8 @@ function bindVoiceConnection(
           fail('Text input rate exceeded.', 1008);
           return;
         }
-        session.sendRealtimeInput({ text: message.text });
+        if (localSession) localSession.consumeText(message.text);
+        else session?.sendRealtimeInput({ text: message.text });
         return;
       }
       fail('Invalid voice session input.', 1008);

@@ -15,6 +15,8 @@ export interface ServicePattern {
   id: string
   stationIds: readonly string[]
   status: ServiceStatus
+  nonStoppingStationIds?: readonly string[]
+  direction?: 'one-way'
 }
 
 export interface TransitLine {
@@ -84,16 +86,30 @@ export const lines: readonly TransitLine[] = [
     id: 'pink', name: 'Pink Line', color: '#ff9ae0', network: 'tram',
     patterns: [{
       id: 'pink', status: 'suspended',
-      stationIds: [...orangeUnderground, 'tarfat-north', 'wadi', 'seef-lusail-south', 'seef-lusail-north'],
+      stationIds: [
+        ...orangeUnderground, 'tarfat-north', 'wadi',
+        'seef-lusail-south', 'al-saad-plaza', 'seef-lusail-north',
+      ],
+      nonStoppingStationIds: ['al-saad-plaza'],
     }],
   },
   {
     id: 'turquoise', name: 'Turquoise Line', color: '#64d6da', network: 'tram',
     patterns: [{
-      id: 'turquoise', status: 'suspended', stationIds: ['lusail-qnb-tram', 'al-yasmeen', ...tramNorth],
+      id: 'turquoise', status: 'suspended', direction: 'one-way',
+      stationIds: [
+        'lusail-qnb-tram', 'grand-masjed', 'al-yasmeen', ...tramNorth, 'grand-masjed', 'lusail-qnb-tram',
+      ],
+      nonStoppingStationIds: ['grand-masjed'],
     }],
   },
-  { id: 'purple', name: 'Purple Line', color: '#bca0ff', network: 'tram', patterns: [] },
+  {
+    id: 'purple', name: 'Purple Line', color: '#bca0ff', network: 'tram',
+    patterns: [{
+      id: 'purple-planned', status: 'planned',
+      stationIds: ['lusail-qnb-tram', 'grand-masjed', 'lusail-boulevard', 'downtown-lusail', 'al-saad-plaza'],
+    }],
+  },
 ]
 
 type StationName = [id: string, name: string, nameAr: string, aliases?: string[]]
@@ -163,29 +179,29 @@ const stationNames: StationName[] = [
   ['lusail-boulevard', 'Lusail Boulevard', 'درب لوسيل'],
 ]
 
-const plannedStationLines: Record<string, readonly LineId[]> = {
-  'al-saad-plaza': ['pink'],
-  'grand-masjed': ['turquoise', 'purple'],
-  'lusail-boulevard': ['purple'],
-}
-
 export const stations: readonly Station[] = stationNames.map(([id, name, nameAr]) => {
-  const servedLines = lines.filter(line => line.patterns.some(pattern => pattern.stationIds.includes(id)))
-  const open = servedLines.some(line => line.patterns.some(pattern =>
-    pattern.status === 'open' && pattern.stationIds.includes(id)))
+  const patternsAtStation = lines.flatMap(line =>
+    line.patterns.filter(pattern => pattern.stationIds.includes(id)).map(pattern => ({ line, pattern })))
+  const passengerPatterns = patternsAtStation.filter(({ pattern }) => !pattern.nonStoppingStationIds?.includes(id))
+  const open = passengerPatterns.some(({ pattern }) => pattern.status === 'open')
+  const suspended = passengerPatterns.some(({ pattern }) => pattern.status === 'suspended')
   return {
     id,
     name,
     nameAr,
-    network: servedLines[0]?.network ?? 'tram',
-    status: open ? 'open' : servedLines.length ? 'suspended' : 'planned',
-    lines: [...servedLines.map(line => line.id), ...(plannedStationLines[id] ?? [])],
+    network: patternsAtStation[0]?.line.network ?? 'tram',
+    status: open ? 'open' : suspended ? 'suspended' : 'planned',
+    lines: [...new Set(patternsAtStation.map(({ line }) => line.id))],
   }
 })
 
 const stationIndex = new Map(stations.map(station => [station.id, station]))
 const lineIndex = new Map(lines.map(line => [line.id, line]))
 const aliases = new Map(stationNames.map(([id, , , names]) => [id, names ?? []]))
+
+export function stationSearchNames(station: Station): readonly string[] {
+  return [station.name, station.nameAr, station.id, ...(aliases.get(station.id) ?? [])]
+}
 
 export function getStation(id: string): Station | undefined {
   return stationIndex.get(id)
@@ -205,8 +221,7 @@ export function searchStations(query: string): Station[] {
   if (!normalized) return [...stations]
 
   return stations.flatMap((station) => {
-    const names = [station.name, station.nameAr, station.id, ...(aliases.get(station.id) ?? [])]
-      .map(normalizeSearch)
+    const names = stationSearchNames(station).map(normalizeSearch)
     if (names.includes(normalized)) return [{ station, rank: 0 }]
     if (names.some(name => name.startsWith(normalized))) return [{ station, rank: 1 }]
     if (names.some(name => name.includes(normalized))) return [{ station, rank: 2 }]

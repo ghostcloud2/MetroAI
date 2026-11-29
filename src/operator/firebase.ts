@@ -1,9 +1,19 @@
 import { kioskAccess } from './access'
 
-export const firebaseConfigured = [
+const emulatorRequested = import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true'
+const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID
+
+function allowsFirebaseEmulator(project: unknown, hostname: string | undefined) {
+  return project === 'demo-metroai' &&
+    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]')
+}
+
+export const firebaseEmulated = emulatorRequested && allowsFirebaseEmulator(projectId, globalThis.location?.hostname)
+const validProject = emulatorRequested ? firebaseEmulated : projectId !== 'demo-metroai'
+export const firebaseConfigured = validProject && [
   import.meta.env.VITE_FIREBASE_API_KEY,
   import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  projectId,
   import.meta.env.VITE_FIREBASE_APP_ID,
 ].every(Boolean)
 

@@ -2,7 +2,7 @@ import { signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { isIdentifier } from './access'
 import { watchIdentity, type StaffIdentity } from './auth'
-import { firebaseConfigured } from './firebase'
+import { firebaseConfigured, firebaseEmulated } from './firebase'
 import { firebaseServices, type Device } from './firebaseServices'
 import { OperatorServices } from './OperatorServices'
 import {
@@ -24,6 +24,7 @@ function OperatorFrame({ title, children }: { title: string; children: ReactNode
         <a href="/operator/kiosk">Enroll this kiosk</a>
       </header>
       <h1>{title}</h1>
+      {firebaseEmulated && <p className="operator-demo">Local demo. Use emulator credentials only.</p>}
       {children}
     </main>
   )

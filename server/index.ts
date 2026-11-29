@@ -9,7 +9,9 @@ import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import { fareGuidance, getServiceNotices, getStation, operatingHours, planJourney, searchStations, stations } from '../src/transit/index.ts'
 import { createDepartureProvider, parseOperationalData } from './departures.ts'
+import { createLocalVoiceProvider } from './localVoice.ts'
 import { attachVoiceServer } from './voice.ts'
+import type { VoiceStatus } from '../src/voice/protocol.ts'
 import { createWalkingProvider, parseCoordinate } from './walking.ts'
 
 const env = process.env
@@ -18,6 +20,12 @@ const host = env.HOST ?? '127.0.0.1'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const stationIds = new Set(stations.map(station => station.id))
 const firebaseProjectId = env.FIREBASE_PROJECT_ID
+const loopbackBind = host === '127.0.0.1' || host === '::1'
+if (firebaseProjectId && (env.FIREBASE_AUTH_EMULATOR_HOST || env.FIRESTORE_EMULATOR_HOST) &&
+  (!loopbackBind || env.METROAI_PUBLIC_ORIGIN || firebaseProjectId !== 'demo-metroai' ||
+  env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099' || env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8089')) {
+  throw new Error('Firebase Admin emulators require the demo project and loopback-only preview')
+}
 const firebaseApp = firebaseProjectId ? initializeApp({ credential: applicationDefault(), projectId: firebaseProjectId }) : undefined
 
 async function verifyKioskToken(token: string): Promise<boolean> {
@@ -49,11 +57,24 @@ const departures = createDepartureProvider({
   realtimeUrl: env.GTFS_REALTIME_URL,
   bearer: env.GTFS_REALTIME_BEARER,
 })
+const selectedVoice = env.METROAI_VOICE_PROVIDER || (env.GEMINI_API_KEY ? 'gemini' : 'local')
+if (selectedVoice !== 'local' && selectedVoice !== 'gemini') {
+  throw new Error('METROAI_VOICE_PROVIDER must be local or gemini')
+}
+const localVoice = selectedVoice === 'local' ? createLocalVoiceProvider({
+  stationId: env.VITE_STATION_ID,
+  getDepartures: departures,
+}) : undefined
+const allowLoopback = loopbackBind && (selectedVoice === 'local' || env.METROAI_VOICE_LOCAL_DEV === '1')
+const geminiLanguages = ['en', 'ar', 'hi', 'ur', 'ml', 'ta', 'ne', 'bn', 'fil', 'sw', 'fr']
+const voiceStatus: VoiceStatus = localVoice?.status ?? (env.GEMINI_API_KEY ? {
+  provider: 'gemini', microphone: true, text: true, spokenLanguages: geminiLanguages, outputLanguages: geminiLanguages,
+} : { provider: 'unavailable', microphone: false, text: false, spokenLanguages: [], outputLanguages: [] })
 const walking = createWalkingProvider(env.VALHALLA_ROUTE_URL, env.VALHALLA_BEARER)
 
 const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp',
+  '.json': 'application/json', '.geojson': 'application/geo+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp',
   '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
 }
 
@@ -102,6 +123,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse) {
   if (!validMethod) return json(response, 405, { error: 'Method not allowed' })
 
   if (url.pathname === '/api/health') return json(response, 200, { status: 'ok' })
+  if (url.pathname === '/api/voice/status') return json(response, 200, voiceStatus)
 
   if (providerRoute) {
     if (request.headers['sec-fetch-site'] === 'cross-site') return json(response, 403, { error: 'Cross-site requests are unavailable' })
@@ -154,7 +176,8 @@ if (allowedOrigin && (allowedOrigin.protocol !== 'https:' || allowedOrigin.origi
 
 attachVoiceServer(server, {
   allowedOrigin: allowedOrigin?.origin,
-  allowLoopback: env.METROAI_VOICE_LOCAL_DEV === '1' && (host === '127.0.0.1' || host === '::1'),
+  allowLoopback,
+  localProvider: localVoice,
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_LIVE_MODEL,
   verifyToken: verifyKioskToken,

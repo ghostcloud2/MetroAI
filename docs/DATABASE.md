@@ -52,6 +52,41 @@ npx firebase-tools@15 emulators:exec --project demo-metroai --only auth,firestor
 
 The browser test creates temporary emulator-only users, enrolls a kiosk, and checks notice delivery and withdrawal, station assistance acknowledgement and resolution, and an actual feedback increment. Install the Playwright Chromium browser or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a compatible installed Chromium.
 
-To connect a Vite development browser to the emulators, set `VITE_USE_FIREBASE_EMULATORS=true` and use the project ID `demo-metroai`. Supply a clearly synthetic API key, app ID and Auth domain. Start Auth on port 9099 and Firestore on port 8089 using `firebase.json`. The emulator opt-in applies to development builds.
+## Local operator preview
+
+The Firebase Emulator Suite can back operator sign-in, kiosk enrollment, notices, assistance and feedback on the same computer as the browser. Use a local Vite session or a dedicated browser build for the Node preview. The emulator bundle enables Firebase only on `localhost`, `127.0.0.1` or `[::1]` with project ID `demo-metroai`. Operator and kiosk sessions from this build use separate browser storage from normal Firebase sessions.
+
+```sh
+npx firebase-tools@15 emulators:start --project demo-metroai --only auth,firestore
+```
+
+In a second terminal, set temporary credentials through shell variables. The script only seeds the specified local demo project. It uses reserved demo account IDs and creates the Msheireb station record if it is missing.
+
+```bash
+export METROAI_DEMO_OPERATOR_EMAIL=operator@example.test
+export METROAI_DEMO_KIOSK_EMAIL=kiosk@example.test
+read -rs -p 'Temporary operator password (12+ characters): ' METROAI_DEMO_OPERATOR_PASSWORD
+printf '\n'
+read -rs -p 'Different temporary kiosk password (12+ characters): ' METROAI_DEMO_KIOSK_PASSWORD
+printf '\n'
+export METROAI_DEMO_OPERATOR_PASSWORD METROAI_DEMO_KIOSK_PASSWORD
+
+METROAI_DEMO_SEED=1 FIREBASE_PROJECT_ID=demo-metroai \
+  FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 \
+  node --import tsx scripts/seed-firebase-demo.ts
+
+unset METROAI_DEMO_OPERATOR_PASSWORD METROAI_DEMO_KIOSK_PASSWORD
+```
+
+Build the local browser bundle and serve it with Node. Leave the real Firebase server credentials unconfigured for this preview. Use the same `VITE_` settings with `npm run dev` to use Vite directly.
+
+```sh
+VITE_USE_FIREBASE_EMULATORS=true VITE_FIREBASE_PROJECT_ID=demo-metroai \
+  VITE_FIREBASE_API_KEY=demo-api-key VITE_FIREBASE_APP_ID=demo-metroai \
+  VITE_FIREBASE_AUTH_DOMAIN=demo-metroai.firebaseapp.com npm run build
+HOST=127.0.0.1 PORT=3000 node --import tsx server/index.ts
+```
+
+Open `http://127.0.0.1:3000/operator` for staff sign-in and `http://127.0.0.1:3000/operator/kiosk` to enroll the browser as a kiosk. A browser on another machine cannot reach the local emulator endpoints through a preview link. Keep both emulator ports on loopback and rebuild with the approved project configuration before a deployment.
 
 The shipped slice covers station activation, kiosk enrollment, notice delivery, assistance requests and kiosk feedback. Master administration, self-serve organisation provisioning, email allowlist workflows, knowledge management, historical audit, metrics, subscriptions and feature entitlement administration are pending.
