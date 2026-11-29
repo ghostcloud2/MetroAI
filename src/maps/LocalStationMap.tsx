@@ -11,6 +11,8 @@ import type { WalkingRoute } from './walking'
 import { mapColors } from './basemap'
 import type { Basemap, MapTheme } from './basemap'
 import { drawCanvasBasemap, drawCanvasPlaces, prepareCanvasBasemap } from './canvasBasemap'
+import { busMarkerColors } from './BusMapControls'
+import type { MapBusStop } from './BusMapControls'
 
 interface LocalStationMapProps {
   journey: Journey | null
@@ -20,6 +22,10 @@ interface LocalStationMapProps {
   theme: MapTheme
   basemap: Basemap
   hiddenLines: ReadonlySet<LineId>
+  busStops: readonly MapBusStop[]
+  selectedBusStop?: MapBusStop
+  busStationScope: string
+  onSelectBusStop: (id: string) => void
   onSelectStation: (id: string) => void
 }
 
@@ -53,7 +59,10 @@ function fitView(points: Position[], minimum = 1): View {
   }
 }
 
-export function LocalStationMap({ journey, walking, focusStationId, arabic, theme, basemap, hiddenLines, onSelectStation }: LocalStationMapProps) {
+export function LocalStationMap({
+  journey, walking, focusStationId, arabic, theme, basemap, hiddenLines,
+  busStops, selectedBusStop, busStationScope, onSelectBusStop, onSelectStation,
+}: LocalStationMapProps) {
   const copy = getMapCopy(arabic)
   const label = labels[arabic ? 'ar' : 'en']
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -78,6 +87,18 @@ export function LocalStationMap({ journey, walking, focusStationId, arabic, them
   useEffect(() => {
     if (walking) setView(fitView(walking.geometry.coordinates))
   }, [walking])
+
+  useEffect(() => {
+    if (!busStationScope) return
+    const stop = selectedBusStop && [...selectedBusStop.stop.coordinates]
+    const supportingStation = selectedBusStop?.stationId ?? (
+      busStationScope.includes(',') ? undefined : busStationScope
+    )
+    const station = supportingStation ? stationLocations[supportingStation]?.coordinates : undefined
+    const center = stop ?? station
+    if (station && stop) setView(fitView([station, stop]))
+    else if (center) setView({ center, scale: 12 })
+  }, [busStationScope, selectedBusStop])
 
   function viewportScale(width: number, height: number) {
     return Math.min(width, height) * view.scale / 0.29
@@ -172,7 +193,22 @@ export function LocalStationMap({ journey, walking, focusStationId, arabic, them
       ctx.fill()
       ctx.stroke()
     }
-  }, [size, view, theme, stationId, railRoute, walking, canvasBasemap, hiddenLines, arabic])
+    const busColors = busMarkerColors[theme]
+    ctx.globalAlpha = 1
+    ctx.lineWidth = 2
+    for (const { stop } of busStops) {
+      const [x, y] = project([...stop.coordinates])
+      const active = stop.id === selectedBusStop?.stop.id
+      ctx.fillStyle = active ? busColors.selected : busColors.fill
+      ctx.strokeStyle = busColors.border
+      ctx.beginPath()
+      ctx.arc(x, y, active ? 8 : 5, 0, 2 * Math.PI)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = active ? busColors.border : busColors.center
+      ctx.fillRect(x - 1.4, y - 1.4, 2.8, 2.8)
+    }
+  }, [size, view, theme, stationId, railRoute, walking, canvasBasemap, hiddenLines, arabic, busStops, selectedBusStop])
 
   function selectStation(id: string, center: boolean) {
     setStationId(id)
@@ -213,13 +249,30 @@ export function LocalStationMap({ journey, walking, focusStationId, arabic, them
 
     const bounds = event.currentTarget.getBoundingClientRect()
     const scale = viewportScale(bounds.width, bounds.height)
+    const offsetFromPointer = ([longitude, latitude]: readonly number[]) => {
+      const x = bounds.left + bounds.width / 2 + (longitude - view.center[0]) * longitudeScale * scale
+      const y = bounds.top + bounds.height / 2 - (latitude - view.center[1]) * scale
+      return Math.hypot(event.clientX - x, event.clientY - y)
+    }
+
+    let closestBus: string | undefined
+    let busDistance = 8
+    for (const { stop } of busStops) {
+      const offset = offsetFromPointer(stop.coordinates)
+      if (offset < busDistance) {
+        busDistance = offset
+        closestBus = stop.id
+      }
+    }
+    if (closestBus) {
+      onSelectBusStop(closestBus)
+      return
+    }
+
     let closest: string | undefined
     let distance = 12
     for (const feature of stationGeometry.features) {
-      const [longitude, latitude] = feature.geometry.coordinates
-      const x = bounds.left + bounds.width / 2 + (longitude - view.center[0]) * longitudeScale * scale
-      const y = bounds.top + bounds.height / 2 - (latitude - view.center[1]) * scale
-      const offset = Math.hypot(event.clientX - x, event.clientY - y)
+      const offset = offsetFromPointer(feature.geometry.coordinates)
       if (offset < distance) {
         distance = offset
         closest = feature.properties.id

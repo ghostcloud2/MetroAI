@@ -1,4 +1,4 @@
-import { getStation, lines, type LineId } from './network'
+import { getStation, lines, railStationConnections, type LineId } from './network'
 
 export type RoutePreference = 'fewest-stops' | 'fewest-transfers' | 'accessible'
 
@@ -60,11 +60,6 @@ interface RoutePath {
   edges: Edge[]
 }
 
-const connectedStations = new Map([
-  ['legtaifiya', 'legtaifiya-tram'],
-  ['legtaifiya-tram', 'legtaifiya'],
-])
-
 const branchInterchanges = new Map<LineId, string>([
   ['red', 'oqba-ibn-nafie'],
   ['green', 'msheireb'],
@@ -102,7 +97,7 @@ function buildGraph(): ReadonlyMap<string, readonly ServiceStop[]> {
   }
 
   for (const [stationId, stops] of stopsByStation) {
-    const connectionId = connectedStations.get(stationId)
+    const connectionId = railStationConnections.get(stationId)
     const connectedStops = connectionId ? stopsByStation.get(connectionId) ?? [] : []
 
     for (const stop of stops) {

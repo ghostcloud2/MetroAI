@@ -211,6 +211,36 @@ describe('voice WebSocket through Node', () => {
     expect(JSON.parse(packets[0][0].toString())).toMatchObject({ type: 'caption', text: 'Open the journey planner.' });
   });
 
+  it('opens the bus panel only for a validated station returned by the bus tool', async () => {
+    const receive = configureVendor();
+    const getBusConnections = vi.fn((stationId: string) => ({
+      ok: stationId === 'msheireb', nearbyStops: [], verifiedRoutes: [], departuresStatus: 'unavailable',
+    }));
+    const { url, localOrigin } = await listen({
+      allowLoopback: true, apiKey: 'test-only', tools: { getBusConnections },
+    });
+    const client = new WebSocket(url, { origin: localOrigin });
+    await once(client, 'open');
+    const ready = waitMessage(client);
+    start(client, false);
+    await ready;
+    const messages: unknown[] = [];
+    client.on('message', data => messages.push(JSON.parse(data.toString())));
+    receive({ toolCall: { functionCalls: [
+      { id: 'a', name: 'get_bus_connections', args: { stationId: '../msheireb' } },
+      { id: 'b', name: 'get_bus_connections', args: { stationId: 'unknown' } },
+      { id: 'c', name: 'get_bus_connections', args: { stationId: 'msheireb' } },
+    ] } });
+    await vi.waitFor(() => expect(messages).toEqual([{ type: 'panel', panel: 'bus', stationId: 'msheireb' }]));
+    expect(getBusConnections.mock.calls).toEqual([['unknown'], ['msheireb']]);
+    expect(vendor.sendToolResponse).toHaveBeenCalledWith({
+      functionResponses: [{
+        id: 'c', name: 'get_bus_connections',
+        response: { ok: true, nearbyStops: [], verifiedRoutes: [], departuresStatus: 'unavailable' },
+      }],
+    });
+  });
+
   it('resumes an upstream connection in place and ignores late events from the previous session', async () => {
     configureVendor();
     const { url, localOrigin } = await listen({ allowLoopback: true, apiKey: 'test-only' });

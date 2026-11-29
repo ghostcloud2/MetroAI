@@ -195,6 +195,14 @@ export const stations: readonly Station[] = stationNames.map(([id, name, nameAr]
   }
 })
 
+// These pairs identify named rail interchanges. Routing also requires both rail stops to be in service.
+export const railStationConnections: ReadonlyMap<string, string> = new Map([
+  ['legtaifiya', 'legtaifiya-tram'],
+  ['legtaifiya-tram', 'legtaifiya'],
+  ['lusail-qnb', 'lusail-qnb-tram'],
+  ['lusail-qnb-tram', 'lusail-qnb'],
+])
+
 const stationIndex = new Map(stations.map(station => [station.id, station]))
 const lineIndex = new Map(lines.map(line => [line.id, line]))
 const aliases = new Map(stationNames.map(([id, , , names]) => [id, names ?? []]))

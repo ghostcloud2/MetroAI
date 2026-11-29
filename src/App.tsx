@@ -11,14 +11,16 @@ import { getStation, searchStations } from './transit';
 import { useVoice } from './voice/useVoice';
 import { voiceStatusPath, type VoiceStatus } from './voice/protocol';
 import type { AvatarState } from './spatial/SpatialScene';
+import type { BusHandover } from './bus/handover';
 
 const SpatialScene = lazy(async () => ({ default: (await import('./spatial/SpatialScene')).SpatialScene }));
 const JourneyPlanner = lazy(async () => ({ default: (await import('./maps/JourneyPlanner')).JourneyPlanner }));
 const KioskAnnouncements = lazy(() => import('./operator/KioskAnnouncements'));
 const KioskServices = lazy(() => import('./operator/KioskServices'));
+const StationBusPanel = lazy(() => import('./bus/StationBusPanel'));
 const defaultStation = 'msheireb';
 const configuredStation = getStation(import.meta.env.VITE_STATION_ID || defaultStation) ?? getStation(defaultStation)!;
-const actions = ['journey', 'times', 'tickets', 'help'] as const;
+const actions = ['journey', 'bus', 'times', 'tickets', 'help'] as const;
 type Panel = (typeof actions)[number] | 'privacy';
 const touchIdleMs = 4 * 60_000;
 const touchWarningMs = 30_000;
@@ -35,16 +37,24 @@ function Clock({ arabic, label }: { arabic: boolean; label: string }) {
 }
 
 function localQuestion(query: string): (typeof actions)[number] | undefined {
+  if (/\b(bus(?:es)?|metrolink|karwa|feeder)\b|حافل[ةات]|باص|مترولنك|مترو لينك|كروة/.test(query)) return 'bus';
   if (/\b(fares?|tickets?|travel card|goldclub|price)\b|تذكر|أسعار|سعر|بطاقة/.test(query)) return 'tickets';
   if (/\b(train times?|departures?|arriv(?:al|als|e|es)|operating hours?|next train)\b|مواعيد|مغادر|القطار القادم/.test(query)) return 'times';
   if (/\b(staff|assist(?:ance)?|accessib(?:le|ility)|lost item|lift|wheelchair|help)\b|مساعد|موظف|مصعد|مفقود/.test(query)) return 'help';
   if (/\b(journey|plan|route)\b|رحلة|مسار/.test(query)) return 'journey';
 }
 
-function namedStation(query: string) {
+function namedStation(query: string, includeInactive = false) {
   if (!/[\p{L}\p{N}]/u.test(query)) return undefined;
-  const matches = searchStations(query).filter((match) => match.status === 'open');
+  const matches = searchStations(query).filter((match) => includeInactive || match.status === 'open');
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+function busStationFromQuestion(query: string) {
+  const stationPart = /(?:\b(?:near|at|from|serve|serves)\s+|(?:^|\s)(?:في|من|عند|بالقرب من)\s+)(.+?)[?؟!.\s]*$/iu.exec(query)?.[1];
+  if (!stationPart) return undefined;
+  const cleaned = stationPart.replace(/^(?:the |محطة\s+)/iu, '').replace(/\s+station$/iu, '');
+  return namedStation(cleaned, true)?.id;
 }
 
 function localJourney(query: string, stationId: string) {
@@ -59,11 +69,15 @@ export function App() {
   const enrollment = useEnrolledKiosk();
   const station = (enrollment && getStation(enrollment.stationId)) || configuredStation;
   const [handover, setHandover] = useState(() => readHandoverQuery());
-  const displayedStation = (handover && getStation(handover.originId)) || station;
+  const [busHandover, setBusHandover] = useState<BusHandover | null | undefined>(() =>
+    !handover && new URLSearchParams(location.search).has('bus') ? undefined : null);
   const [language, setLanguage] = useState<Language>('en');
   const [panel, setPanel] = useState<Panel | null>(handover ? 'journey' : null);
   const [journeyCommand, setJourneyCommand] = useState<{ origin: string; destination: string; version: number }>();
   const [focusStationId, setFocusStationId] = useState<string>();
+  const [busStationId, setBusStationId] = useState<string>();
+  const companion = !!handover || busHandover !== null;
+  const displayedStation = getStation(handover?.originId ?? (busHandover && (busStationId ?? busHandover.stationId)) ?? station.id) ?? station;
   const [consent, setConsent] = useState(false);
   const [voiceMode, setVoiceMode] = useState<'microphone' | 'text' | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>();
@@ -91,6 +105,16 @@ export function App() {
     setOpenedPanel((value) => value + 1);
   }, []);
 
+  const showBusConnections = useCallback((stationId?: string) => {
+    setBusStationId(stationId && getStation(stationId) ? stationId : undefined);
+    openPanel('bus');
+  }, [openPanel]);
+
+  const openVoicePanel = useCallback((next: Panel, stationId?: string) => {
+    if (next === 'bus') showBusConnections(stationId);
+    else openPanel(next);
+  }, [openPanel, showBusConnections]);
+
   const startJourney = useCallback((origin: string, destination: string) => {
     setJourneyCommand((current) => ({ origin, destination, version: (current?.version ?? 0) + 1 }));
     setPointing(true);
@@ -103,7 +127,7 @@ export function App() {
     openPanel('journey');
   }, [openPanel]);
 
-  const voice = useVoice({ getToken: getKioskIdToken, onMapStation: showStation, onJourney: startJourney, onPanel: openPanel });
+  const voice = useVoice({ getToken: getKioskIdToken, onMapStation: showStation, onJourney: startJourney, onPanel: openVoicePanel });
   const { stop: stopVoice } = voice;
 
   useEffect(() => {
@@ -142,6 +166,17 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (busHandover !== undefined) return;
+    let disposed = false;
+    void import('./bus/handover').then(({ readBusHandoverQuery }) => {
+      if (!disposed) setBusHandover(readBusHandoverQuery());
+    }).catch(() => {
+      if (!disposed) setBusHandover(null);
+    });
+    return () => { disposed = true; };
+  }, [busHandover]);
+
   const endSession = useCallback(() => {
     voiceRequest.current += 1;
     stopVoice();
@@ -154,14 +189,17 @@ export function App() {
     setPanel(null);
     setJourneyCommand(undefined);
     setFocusStationId(undefined);
+    setBusStationId(undefined);
     setWelcome(false);
     setPointing(false);
     setSessionWarning(false);
     setHandover(null);
+    setBusHandover(null);
     window.scrollTo(0, 0);
     const url = new URL(location.href);
-    if (url.searchParams.has('journey')) {
+    if (url.searchParams.has('journey') || url.searchParams.has('bus')) {
       url.searchParams.delete('journey');
+      url.searchParams.delete('bus');
       history.replaceState(history.state, '', url);
     }
   }, [stopVoice]);
@@ -203,8 +241,8 @@ export function App() {
   }, [consent]);
 
   const microphoneActive = voiceMode === 'microphone' && voice.state !== 'idle' && voice.state !== 'unavailable';
-  const sessionActive = !!panel || !!voiceMode || showText || !!handover || language !== 'en';
-  const suspendTouchTimeout = !!handover || presence.present || microphoneActive ||
+  const sessionActive = !!panel || !!voiceMode || showText || companion || language !== 'en';
+  const suspendTouchTimeout = companion || presence.present || microphoneActive ||
     voice.state === 'connecting' || voice.state === 'thinking' || voice.state === 'speaking' || consent;
 
   useEffect(() => {
@@ -294,13 +332,18 @@ export function App() {
     if (!query) return;
     setQuestion('');
     const lower = query.toLocaleLowerCase();
+    const action = localQuestion(lower);
+    if (action === 'bus') {
+      showBusConnections(busStationFromQuestion(query));
+      setLocalReply(copy.typedBus);
+      return;
+    }
     const journey = localJourney(query, station.id);
     if (journey) {
       startJourney(journey.origin, journey.destination);
       setLocalReply(copy.typedJourney);
       return;
     }
-    const action = localQuestion(lower);
     if (action) {
       openPanel(action);
       const replies = { journey: copy.typedJourney, times: copy.typedTimes, tickets: copy.typedTickets, help: copy.typedHelp };
@@ -325,6 +368,12 @@ export function App() {
     if (panel) buttons.current[panel]?.focus();
   }
 
+  function selectService(action: (typeof actions)[number]) {
+    if (panel === action) closePanel();
+    else if (action === 'bus') showBusConnections();
+    else openPanel(action);
+  }
+
   function resetFromButton() {
     endSession();
     languageSelect.current?.focus();
@@ -342,7 +391,7 @@ export function App() {
         </div>
         <div className="location">
           <KioskIcon name="pin" size={19} />
-          <div><small>{handover ? copy.originStation : copy.station}</small>
+          <div><small>{handover ? copy.originStation : companion ? copy.busStation : copy.station}</small>
             <strong>{arabic ? displayedStation.nameAr : displayedStation.name}</strong>
           </div>
         </div>
@@ -364,6 +413,17 @@ export function App() {
           <h1>{copy.mobileTitle}</h1>
           <Suspense fallback={<p role="status">{arabic ? 'جارٍ التحميل…' : 'Loading journey…'}</p>}>
             <JourneyPlanner mobile arabic={arabic} />
+          </Suspense>
+          <button type="button" className="quiet-button" onClick={resetFromButton}>{copy.end}</button>
+        </section>
+      ) : busHandover !== null ? (
+        <section className="passenger-panel mobile-companion">
+          <h1>{copy.busMobileTitle}</h1>
+          <Suspense fallback={<p role="status">{copy.loadingBus}</p>}>
+            {busHandover ? (
+              <StationBusPanel stationId={busStationId ?? busHandover.stationId} onSelectStation={setBusStationId}
+                sharedStopId={displayedStation.id === busHandover.stationId ? busHandover.stopId : undefined} arabic={arabic} />
+            ) : <p role="status">{copy.loadingBus}</p>}
           </Suspense>
           <button type="button" className="quiet-button" onClick={resetFromButton}>{copy.end}</button>
         </section>
@@ -418,7 +478,7 @@ export function App() {
                   ref={(element) => { buttons.current[action] = element; }}
                   aria-expanded={panel === action} aria-controls="passenger-panel"
                   aria-labelledby={`service-${action}-title`} aria-describedby={`service-${action}-details`}
-                  onClick={() => panel === action ? closePanel() : openPanel(action)}>
+                  onClick={() => selectService(action)}>
                   <span className="service-icon"><KioskIcon name={action} /></span>
                   <span className="service-copy">
                     <strong id={`service-${action}-title`}>{copy[action]}</strong>
@@ -443,6 +503,12 @@ export function App() {
                   <Suspense fallback={<p role="status">{arabic ? 'جارٍ التحميل…' : 'Loading journey planner…'}</p>}>
                     <JourneyPlanner key={journeyCommand?.version ?? 0} originId={journeyCommand?.origin ?? station.id}
                       destinationId={journeyCommand?.destination} focusStationId={focusStationId} arabic={arabic} />
+                  </Suspense>
+                )}
+                {panel === 'bus' && (
+                  <Suspense fallback={<p role="status">{copy.loadingBus}</p>}>
+                    <StationBusPanel currentStationId={station.id} stationId={busStationId ?? station.id}
+                      onSelectStation={setBusStationId} arabic={arabic} />
                   </Suspense>
                 )}
                 {panel === 'times' && <Departures key={station.id} copy={copy} arabic={arabic} station={station} />}
@@ -474,14 +540,14 @@ export function App() {
         <p>{copy.prototype}</p>
         <div className="footer-tools">
           {presence.enabled && <span className="camera-badge" role="status"><span className="status-light" />{cameraStatus}</span>}
-          {sessionActive && !handover && <button type="button" onClick={resetFromButton}>{copy.end}</button>}
-          {!handover && (
+          {sessionActive && !companion && <button type="button" onClick={resetFromButton}>{copy.end}</button>}
+          {!companion && (
             <button type="button" ref={(element) => { buttons.current.privacy = element; }}
               onClick={() => panel === 'privacy' ? closePanel() : openPanel('privacy')} aria-expanded={panel === 'privacy'} aria-controls="passenger-panel">
               <KioskIcon name="privacy" size={17} />{copy.privacy}
             </button>
           )}
-          {!handover && <a href="/operator">{copy.operator}</a>}
+          {!companion && <a href="/operator">{copy.operator}</a>}
         </div>
       </footer>
 

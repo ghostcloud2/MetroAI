@@ -266,7 +266,14 @@ export function JourneyPlanner({ originId, destinationId, focusStationId, mobile
 
         <div className="journey-map-wrap">
           <Suspense fallback={<p role="status">{copy.loadingMap}</p>}>
-            <StationMap arabic={arabic} journey={journey} walking={walking} focusStationId={focusStationId} onSelectStation={setSelectedStation} />
+            <StationMap
+              arabic={arabic}
+              journey={journey}
+              walking={walking}
+              focusStationId={focusStationId}
+              busStationIds={selectedStation ? [selectedStation] : [from, to]}
+              onSelectStation={setSelectedStation}
+            />
           </Suspense>
           {mapStation && <div className="journey-map-selection" aria-live="polite">
             <MapPin aria-hidden size={18} />

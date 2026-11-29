@@ -1,3 +1,4 @@
+import { getBusConnections } from '../src/bus/index';
 import {
   fareGuidance, getLine, getServiceNotices, getStation, operatingHours, planJourney,
   stations, stationSearchNames, type Station,
@@ -37,7 +38,10 @@ function findStations(query: string) {
     if (index < 0) return [];
     const metro = choices.find(choice => choice.network === 'metro');
     const tram = choices.find(choice => choice.network === 'tram');
-    const station = metro && tram ? undefined : choices[0];
+    const qualifier = padded.slice(index + name.length + 1);
+    const station = metro && tram
+      ? /^ (?:metro|مترو)(?= |$)/u.test(qualifier) ? metro : /^ (?:tram|ترام)(?= |$)/u.test(qualifier) ? tram : undefined
+      : choices[0];
     return [{ index, end: index + name.length, station, name }];
   }).sort((left, right) => left.index - right.index || right.end - left.end);
   return matches.filter((match, index) => !matches.slice(0, index).some(other => other.end > match.index));
@@ -53,6 +57,60 @@ const arabicLine = {
   pink: 'الوردي', turquoise: 'الفيروزي', purple: 'البنفسجي',
 } as const;
 
+const busQuestion = /\b(?:bus(?:es)?|metro ?link|karwa|feeder)\b|حافل|باص|كروة|كروه|مترو ?لينك/u;
+const busRoutePattern = /(?:^| )(m *[0-9٠-٩]{1,4}|(?:route|bus|خط|رقم) +[a-z]? *[0-9٠-٩]{1,4})(?= |$)/u;
+
+function busRouteReference(value: string): string {
+  return value.toLowerCase().replace(/[٠-٩]/gu, digit => String(digit.charCodeAt(0) - 0x660)).replace(/[^a-z0-9]/gu, '');
+}
+
+function busAnswer(query: string, station: Station, railOrigin: Station, language: LocalLanguage, route?: string, alternatives: Station[] = []): LocalAnswer {
+  const ar = language === 'ar';
+  const name = (place: Station) => ar ? place.nameAr : place.name;
+  const connections = getBusConnections(station.id);
+  const routes = connections?.verifiedRoutes ?? [];
+  const routeKind = /\bmetro ?link\b|مترو ?لينك/u.test(query) ? 'metrolink' : /\bkarwa\b|كروة|كروه/u.test(query) ? 'karwa' : undefined;
+  const publishedRoutes = routes.filter(item => (!route || busRouteReference(item.id) === route)
+    && (!routeKind || item.kind === routeKind));
+  const join = ar ? '، ' : ', ';
+  const ids = publishedRoutes.slice(0, 6).map(item => item.id).join(join);
+  const type = routeKind === 'metrolink' ? 'Metrolink' : routeKind === 'karwa' ? 'Karwa bus' : 'bus';
+  const nearbyStops = connections?.nearbyStops ?? [];
+  const nearbyName = nearbyStops.find(({ stop }) => stop.name || (ar && stop.nameAr))?.stop;
+  const railLegRequested = railOrigin.id !== station.id
+    && /\b(?:by metro|by tram|by train|metro then|tram then|train then|transfer|connect from|and bus)\b|بالقطار|بالمترو|بالترام|انتقل/u.test(query);
+  const railJourney = railLegRequested && planJourney(railOrigin.id, station.id);
+  const rail = railJourney ? (ar
+    ? `يمكن الوصول بالسكك الحديدية من ${name(railOrigin)} إلى ${name(station)} عبر ${numberFormat.ar.format(railJourney.stops)} محطات. `
+    : `The rail leg from ${name(railOrigin)} to ${name(station)} is ${railJourney.stops} stops. `) : '';
+  const service = ids
+    ? ar ? `المسارات المنشورة عند ${name(station)} تشمل ${ids}.`
+      : `Published ${type} connections at ${name(station)} include ${ids}.`
+    : ar ? `لا تتوفر هنا معلومات مؤكدة عن ${route ? `المسار ${route.toUpperCase()} عند` : 'مسارات الحافلات عند'} ${name(station)}.`
+      : `I don't have a verified ${route ? `${route.toUpperCase()} connection` : `${type} route connection`} at ${name(station)}.`;
+  const boarding = route && publishedRoutes[0]?.boarding?.find(stop => stop.railStationId === station.id);
+  const boardingText = boarding
+    ? ar ? ` مكان الصعود المنشور: ${boarding.exit ?? boarding.stopName}.` : ` Published boarding location: ${boarding.exit ?? boarding.stopName}.`
+    : '';
+  const otherConnections = alternatives.filter(candidate => candidate.id !== station.id).slice(0, 3).map(name).join(join);
+  const additional = otherConnections
+    ? ar ? ` توجد أيضاً وصلة منشورة عند ${otherConnections}.` : ` Also published at ${otherConnections}.`
+    : '';
+  const interchange = connections?.terminals.find(terminal => terminal.relationship === 'rail-interchange');
+  const terminalText = interchange && !route && !ids
+    ? ar ? ` تدرج وزارة المواصلات ${interchange.nameAr} كنقطة تبديل بين السكك الحديدية والحافلات.`
+      : ` The Ministry of Transport lists ${interchange.name} as a rail and bus interchange.`
+    : '';
+  const mapped = nearbyStops.length && !ids ? (ar
+    ? ` تعرض خريطة الشارع المفتوحة ${nearbyName ? `موقف ${nearbyName.nameAr || nearbyName.name}` : 'مواقف حافلات'} بالقرب من المحطة. الخريطة لا تؤكد المسارات أو الخدمة.`
+    : ` OpenStreetMap shows ${nearbyName?.name ?? 'bus stop locations'} nearby. Mapped locations do not confirm bus service.`) : '';
+  const departures = ar ? ' مواعيد مغادرة الحافلات غير متاحة هنا.' : ' Bus departure times are unavailable here.';
+  return {
+    action: { type: 'panel', panel: 'bus', stationId: station.id },
+    text: rail + service + boardingText + additional + terminalText + mapped + departures,
+  };
+}
+
 function qatarTime(isoTime: string, language: LocalLanguage) {
   return new Intl.DateTimeFormat(language === 'ar' ? 'ar-QA' : 'en-GB', {
     timeZone: 'Asia/Qatar', hour: 'numeric', minute: '2-digit',
@@ -62,6 +120,7 @@ function qatarTime(isoTime: string, language: LocalLanguage) {
 export function createLocalAssistant(options: LocalAssistantOptions = {}) {
   const kiosk = getStation(options.stationId ?? 'msheireb') ?? getStation('msheireb')!;
   let previousJourney: { origin: Station; destination: Station } | undefined;
+  let previousBusStation: Station | undefined;
 
   async function answer(rawQuery: string, language: LocalLanguage, signal?: AbortSignal): Promise<LocalAnswer> {
     const query = words(rawQuery);
@@ -71,6 +130,26 @@ export function createLocalAssistant(options: LocalAssistantOptions = {}) {
     const mentions = findStations(query);
     const first = mentions[0]?.station;
     const second = mentions[1]?.station;
+    const beforeFirst = query.slice(0, mentions[0]?.index ?? 0).trimEnd();
+    const beforeSecond = query.slice(0, mentions[1]?.index ?? 0).trimEnd();
+    const toFirst = first && second && (/(?:^| )(?:to(?: the)?|الى)$/u.test(beforeFirst)
+      || /(?:^| )(?:from(?: the)?|من)$/u.test(beforeSecond));
+    const routeMention = query.match(busRoutePattern)?.[1];
+    if (busQuestion.test(query) || routeMention?.startsWith('m')) {
+      if (mentions.some(mention => !mention.station)) {
+        return { text: ar ? 'هل تقصد محطة المترو أم محطة الترام؟' : 'Do you mean the Metro station or the Tram station?' };
+      }
+      const route = routeMention ? busRouteReference(routeMention.replace(/^(?:route|bus|خط|رقم) +/u, '')) : undefined;
+      const matches = !first && route
+        ? stations.filter(station => getBusConnections(station.id)?.verifiedRoutes.some(item => busRouteReference(item.id) === route))
+        : [];
+      const explicitCurrentStation = /\b(?:here|this station)\b|هنا|هذه المحطة/u.test(query);
+      const station = (toFirst ? first : second ?? first)
+        ?? matches.find(candidate => candidate.id === kiosk.id) ?? matches[0]
+        ?? (explicitCurrentStation ? kiosk : previousBusStation ?? kiosk);
+      previousBusStation = station;
+      return busAnswer(query, station, toFirst ? second : second && first ? first : kiosk, language, route, matches);
+    }
 
     if (/\b(?:fare|fares|tickets?|cost|price|travel card)\b/u.test(query)
       || /تذكر|سعر|اسعار|تكلف|بطاق/u.test(query)) {
@@ -152,10 +231,6 @@ export function createLocalAssistant(options: LocalAssistantOptions = {}) {
     }
 
     const preference = /\bfewer transfers\b|\bfewest transfers\b|تبديلات اقل/u.test(query) ? 'fewest-transfers' : undefined;
-    const beforeFirst = query.slice(0, mentions[0]?.index ?? 0).trimEnd();
-    const beforeSecond = query.slice(0, mentions[1]?.index ?? 0).trimEnd();
-    const toFirst = first && second && (/(?:^| )(?:to(?: the)?|الى)$/u.test(beforeFirst)
-      || /(?:^| )(?:from(?: the)?|من)$/u.test(beforeSecond));
     const destination = (toFirst ? first : second ?? first) ?? (preference ? previousJourney?.destination : undefined);
     if (destination) {
       const origin = toFirst ? second : second && first ? first : (!first && previousJourney?.origin) || kiosk;
@@ -180,8 +255,8 @@ export function createLocalAssistant(options: LocalAssistantOptions = {}) {
     }
 
     return { text: ar
-      ? 'يمكنني مساعدتك في تخطيط رحلة أو معرفة التذاكر ومواعيد القطارات. قل اسم المحطة أو استخدم مخطط الرحلات.'
-      : 'I can help with rail journeys, tickets and train information. Say the name of a station, or use the journey planner.',
+      ? 'يمكنني مساعدتك في تخطيط رحلة أو معرفة مواصلات الحافلات والتذاكر ومواعيد القطارات. قل اسم المحطة أو استخدم مخطط الرحلات.'
+      : 'I can help with rail journeys, bus connections, tickets and train information. Say the name of a station, or use the journey planner.',
     };
   }
 

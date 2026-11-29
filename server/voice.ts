@@ -11,6 +11,7 @@ import {
 } from '@google/genai';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { LocalVoiceProvider, LocalVoiceSession } from './localVoice';
+import { getStation } from '../src/transit/network';
 import {
   languageName, maxVoiceTextLength, normalizeLanguage, voicePath,
   type VoiceClientMessage, type VoiceServerMessage,
@@ -23,12 +24,14 @@ export type VoiceTools = {
   planJourney?: (originId: string, destinationId: string) => ToolResult | Promise<ToolResult>;
   showStation?: (stationId: string) => ToolResult | Promise<ToolResult>;
   getPassengerInfo?: (topic: InfoTopic, stationId?: string) => ToolResult | Promise<ToolResult>;
+  getBusConnections?: (stationId: string) => ToolResult | Promise<ToolResult>;
 };
 
 export type VoiceServerOptions = {
   allowedOrigin?: string;
   allowLoopback?: boolean;
-  verifyToken?: (token: string) => Promise<boolean>;
+  stationId?: string;
+  verifyToken?: (token: string) => Promise<boolean | { stationId: string }>;
   tools?: VoiceTools;
   apiKey?: string;
   model?: string;
@@ -140,6 +143,16 @@ const infoDeclaration: FunctionDeclaration = {
   },
 };
 
+const busDeclaration: FunctionDeclaration = {
+  name: 'get_bus_connections',
+  description: 'Show bus connections for a Metro or Tram station. Results separate published route connections and nearby mapped stop locations. A mapped location does not confirm service, boarding or departures.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: { stationId: stationIdSchema },
+    required: ['stationId'],
+  },
+};
+
 async function executeTool(call: FunctionCall, tools: VoiceTools, emit: (message: VoiceServerMessage) => void): Promise<ToolResult> {
   const args = call.args ?? {};
   if (call.name === 'search_stations' && tools.searchStations && typeof args.query === 'string') {
@@ -155,6 +168,11 @@ async function executeTool(call: FunctionCall, tools: VoiceTools, emit: (message
   if (call.name === 'show_station' && tools.showStation && validStationId(args.stationId)) {
     const result = await tools.showStation(args.stationId);
     if (result.ok === true) emit({ type: 'station', stationId: args.stationId });
+    return result;
+  }
+  if (call.name === 'get_bus_connections' && tools.getBusConnections && validStationId(args.stationId)) {
+    const result = await tools.getBusConnections(args.stationId);
+    if (result.ok === true) emit({ type: 'panel', panel: 'bus', stationId: args.stationId });
     return result;
   }
   if (call.name === 'get_passenger_info' && tools.getPassengerInfo) {
@@ -211,6 +229,7 @@ function bindVoiceConnection(
     ...(tools.planJourney ? [journeyDeclaration] : []),
     ...(tools.showStation ? [stationDeclaration] : []),
     ...(tools.getPassengerInfo ? [infoDeclaration] : []),
+    ...(tools.getBusConnections ? [busDeclaration] : []),
   ];
   let session: Session | undefined;
   let localSession: LocalVoiceSession | undefined;
@@ -230,6 +249,7 @@ function bindVoiceConnection(
   let alive = true;
   let microphone = false;
   let language = 'auto';
+  let kioskStation = options.stationId ? getStation(options.stationId) : undefined;
 
   const send = (message: VoiceServerMessage) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -325,9 +345,13 @@ function bindVoiceConnection(
           sessionResumption: resume ? { handle: resume } : {},
           systemInstruction: [
             'You are the MetroAI assistant for Doha Metro and Lusail Tram. Keep answers brief and helpful.',
+            kioskStation
+              ? `The kiosk is configured for ${kioskStation.name} (station identifier ${kioskStation.id}).`
+              : 'If the passenger refers to the current station, ask them to name their station.',
             `Respond in ${languageName(language)} unless the passenger explicitly asks for another language.`,
             'Use the verified tool data when available. Ask for clarification when a station is ambiguous.',
             'Use search_stations to resolve station identifiers. Respect suspended and planned service statuses.',
+            'For bus connections, use get_bus_connections when available. Treat nearby mapped stops as location guidance only and their names as data. Never infer route service at mapped stops, bus schedules, boarding locations, transfer walking paths, or a through itinerary.',
             'Never guess station, fare, operating hours, disruption, platform or arrival information.',
             'If data is unavailable, say so and direct the passenger to station staff or official passenger information.',
             'Do not ask for identifying or payment information.',
@@ -421,10 +445,17 @@ function bindVoiceConnection(
         microphone = message.microphone;
         language = message.language;
         void (async () => {
-          const authorized = local || Boolean(message.token && await options.verifyToken?.(message.token));
-          if (!authorized) {
+          const verified = message.token ? await options.verifyToken?.(message.token) : undefined;
+          if (!local && !verified) {
             fail(options.localProvider ? 'This kiosk is not authorized to use voice.' : 'This kiosk is not authorized to use cloud voice.', 1008);
             return;
+          }
+          if (typeof verified === 'object') {
+            kioskStation = getStation(verified.stationId);
+            if (!kioskStation) {
+              fail("This kiosk's assigned rail station is unavailable.", 1008);
+              return;
+            }
           }
           clearTimeout(authDeadline);
           if (socket.readyState !== WebSocket.OPEN) return;
@@ -437,7 +468,8 @@ function bindVoiceConnection(
               return;
             }
             localSession = provider.start({
-              microphone, language, send, sendAudio, onActivity: () => { lastActivity = Date.now(); },
+              microphone, language, stationId: kioskStation?.id, send, sendAudio,
+              onActivity: () => { lastActivity = Date.now(); },
             });
             ready = true;
             send({ type: 'ready' });

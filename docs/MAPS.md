@@ -24,6 +24,12 @@ MapLibre uses its local style and bundled geography by default. It can load a pr
 
 If the provider style fails to initialize, MapLibre loads the bundled rail map. If the device cannot initialize WebGL, the same bundled streets, landmarks, routes and stations render in Canvas2D. Passengers can pan, zoom or focus a station from the keyboard-accessible selector.
 
+## Nearby bus stops
+
+Passengers can show nearby bus stop markers in the journey planner or open the map from the bus connections panel. The planner scopes the overlay to the journey endpoints or a rail station selected on the map. Both renderers support selecting a stop from the map and from the keyboard-accessible menu. Selecting a stop frames it with its associated rail station. The overlay shows up to eight of the closest mapped positions per selected station within 800 metres and also shows any valid shared stop.
+
+Bus markers use a separate OpenStreetMap snapshot. The map identifies the mapped stop, provides a link to the source object and displays straight-line distance from the associated rail station. Mapped stops carry unverified service status. Confirm the active stop, route and departure with the bus operator. [Bus stop snapshot and provenance](../src/bus/osmBusStops.json).
+
 ## Passenger transfer and walking
 
 The QR encodes the selected station IDs, route preference and alternative position in a link to the mobile journey. The companion recalculates the selected route against its deployed graph, so results can change with a data update. The link carries no session credentials, camera data, voice data, or geolocation.

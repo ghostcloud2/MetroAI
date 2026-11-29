@@ -9,10 +9,11 @@ interface StationPickerProps {
   value: string
   exclude?: string
   arabic: boolean
+  allowInactive?: boolean
   onSelect: (id: string) => void
 }
 
-export function StationPicker({ label, value, exclude, arabic, onSelect }: StationPickerProps) {
+export function StationPicker({ label, value, exclude, arabic, allowInactive = false, onSelect }: StationPickerProps) {
   const copy = getMapCopy(arabic)
   const fieldId = useId()
   const listId = `${fieldId}-options`
@@ -28,8 +29,12 @@ export function StationPicker({ label, value, exclude, arabic, onSelect }: Stati
     setQuery(selected ? getStationLabel(selected, arabic) : '')
   }, [selected, arabic])
 
+  function canChoose(station: Station) {
+    return allowInactive || station.status === 'open'
+  }
+
   function choose(station: Station) {
-    if (station.status !== 'open') return
+    if (!canChoose(station)) return
     setQuery(getStationLabel(station, arabic))
     setExpanded(false)
     setActive(-1)
@@ -47,7 +52,7 @@ export function StationPicker({ label, value, exclude, arabic, onSelect }: Stati
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       setExpanded(true)
-      const indexes = matches.flatMap((station, index) => station.status === 'open' ? [index] : [])
+      const indexes = matches.flatMap((station, index) => canChoose(station) ? [index] : [])
       if (!indexes.length) return
       const direction = event.key === 'ArrowDown' ? 1 : -1
       const current = indexes.indexOf(active)
@@ -59,7 +64,7 @@ export function StationPicker({ label, value, exclude, arabic, onSelect }: Stati
     }
 
     if (event.key === 'Enter' && expanded) {
-      const station = matches[active] ?? matches.find((match) => match.status === 'open')
+      const station = matches[active] ?? matches.find(canChoose)
       event.preventDefault()
       if (station) choose(station)
     }
@@ -111,10 +116,10 @@ export function StationPicker({ label, value, exclude, arabic, onSelect }: Stati
             key={station.id}
             role="option"
             aria-selected={active === index}
-            aria-disabled={station.status !== 'open' || undefined}
+            aria-disabled={!canChoose(station) || undefined}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => choose(station)}
-            onMouseMove={() => setActive(station.status === 'open' ? index : -1)}
+            onMouseMove={() => setActive(canChoose(station) ? index : -1)}
           >
             <span>{getStationLabel(station, arabic)}</span>
             <small lang={arabic ? 'en' : 'ar'} dir={arabic ? 'ltr' : 'rtl'}>{arabic ? station.name : station.nameAr}</small>

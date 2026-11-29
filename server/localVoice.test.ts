@@ -45,11 +45,41 @@ describe('grounded local assistant', () => {
       action: { type: 'panel', panel: 'times' }, text: expect.stringContaining('Live departures are unavailable'),
     });
   });
+
+  it('returns the published M201 boarding location and opens the station bus panel', async () => {
+    const assistant = createLocalAssistant();
+    const answer = await assistant.answer('Where do I board M201 at Al Waab QLM?', 'en');
+    expect(answer.action).toEqual({ type: 'panel', panel: 'bus', stationId: 'al-waab-qlm' });
+    expect(answer.text).toContain('M201');
+    expect(answer.text).toMatch(/Exit 1/i);
+    expect(answer.text).toContain('Bus departure times are unavailable');
+  });
+
+  it('keeps the proven rail leg separate from an unverified through bus itinerary', async () => {
+    const assistant = createLocalAssistant();
+    const answer = await assistant.answer('Metro then bus to Al Rayyan Al Qadeem', 'en');
+    expect(answer.action).toEqual({ type: 'panel', panel: 'bus', stationId: 'al-rayyan-al-qadeem' });
+    expect(answer.text).toMatch(/The rail leg from Msheireb to Al Rayyan Al Qadeem is \d+ stops/);
+    expect(answer.text).toContain('M201');
+    expect(answer.text).toContain('Bus departure times are unavailable');
+  });
+
+  it('identifies an OSM-only connection as a mapped location and retains the station for follow-up', async () => {
+    const assistant = createLocalAssistant();
+    const answer = await assistant.answer('Which buses serve The White Palace?', 'en');
+    expect(answer.action).toEqual({ type: 'panel', panel: 'bus', stationId: 'the-white-palace' });
+    expect(answer.text).toContain('OpenStreetMap shows');
+    expect(answer.text).toContain('Mapped locations do not confirm bus service');
+    const departure = await assistant.answer('When is the next bus?', 'en');
+    expect(departure.action).toEqual({ type: 'panel', panel: 'bus', stationId: 'the-white-palace' });
+    expect(departure.text).toContain('Bus departure times are unavailable');
+  });
 });
 
 async function withLocalSocket(
   microphone: boolean,
   run: (socket: WebSocket, messages: VoiceServerMessage[], audio: Buffer[]) => Promise<void>,
+  enrollment?: { token: string; stationId: string },
 ) {
   const localProvider = createLocalVoiceProvider();
   if (microphone) {
@@ -57,11 +87,16 @@ async function withLocalSocket(
     expect(localProvider.status.synthesis).toBe('Piper Kristin');
   }
   const server = createServer();
-  const wss = attachVoiceServer(server, { allowLoopback: true, localProvider, apiKey: 'must-not-use-cloud' });
+  const publicOrigin = enrollment ? 'https://kiosk.example' : undefined;
+  const wss = attachVoiceServer(server, {
+    allowLoopback: !enrollment, allowedOrigin: publicOrigin, localProvider,
+    stationId: 'msheireb', apiKey: 'must-not-use-cloud',
+    verifyToken: async token => enrollment && token === enrollment.token ? { stationId: enrollment.stationId } : false,
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/voice`, { origin: `http://127.0.0.1:${port}` });
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/voice`, { origin: publicOrigin ?? `http://127.0.0.1:${port}` });
   const messages: VoiceServerMessage[] = [];
   const audio: Buffer[] = [];
   socket.on('message', (data: Buffer, binary) => {
@@ -70,7 +105,7 @@ async function withLocalSocket(
   });
   try {
     await once(socket, 'open');
-    socket.send(JSON.stringify({ type: 'start', language: 'en', microphone }));
+    socket.send(JSON.stringify({ type: 'start', language: 'en', microphone, token: enrollment?.token }));
     await vi.waitFor(() => expect(messages).toContainEqual({ type: 'ready' }));
     await run(socket, messages, audio);
   } finally {
@@ -91,6 +126,26 @@ it('answers typed passenger questions over the local voice WebSocket without mic
     expect(messages).toContainEqual({ type: 'panel', panel: 'tickets' });
     expect(audio).toHaveLength(0);
   });
+});
+
+it('sends station-specific bus guidance and the bus panel action over the local voice WebSocket', async () => {
+  await withLocalSocket(false, async (socket, messages, audio) => {
+    socket.send(JSON.stringify({ type: 'text', text: 'Show Metrolink at Al Rayyan Al Qadeem' }));
+    await vi.waitFor(() => expect(messages).toContainEqual({
+      type: 'caption', speaker: 'assistant', finished: true, text: expect.stringMatching(/Metrolink.+M201/),
+    }));
+    expect(messages).toContainEqual({ type: 'panel', panel: 'bus', stationId: 'al-rayyan-al-qadeem' });
+    expect(audio).toHaveLength(0);
+  });
+});
+
+it('uses the authenticated kiosk station for bus questions about the current station', async () => {
+  await withLocalSocket(false, async (socket, messages) => {
+    socket.send(JSON.stringify({ type: 'text', text: 'Which Metrolink buses stop here?' }));
+    await vi.waitFor(() => expect(messages).toContainEqual({
+      type: 'panel', panel: 'bus', stationId: 'al-waab-qlm',
+    }));
+  }, { token: 'test-enrolled-kiosk', stationId: 'al-waab-qlm' });
 });
 
 it.skipIf(process.env.METROAI_LOCAL_SPEECH_TEST !== '1')(

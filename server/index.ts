@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url'
 import { applicationDefault, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
+import { getBusConnections } from '../src/bus/index.ts'
+import { findDirectBusRides } from '../src/bus/rides.ts'
+import { busServiceSource } from '../src/bus/services.ts'
 import { fareGuidance, getServiceNotices, getStation, operatingHours, planJourney, searchStations, stations } from '../src/transit/index.ts'
 import { createDepartureProvider, parseOperationalData } from './departures.ts'
 import { createLocalVoiceProvider } from './localVoice.ts'
@@ -28,7 +31,7 @@ if (firebaseProjectId && (env.FIREBASE_AUTH_EMULATOR_HOST || env.FIRESTORE_EMULA
 }
 const firebaseApp = firebaseProjectId ? initializeApp({ credential: applicationDefault(), projectId: firebaseProjectId }) : undefined
 
-async function verifyKioskToken(token: string): Promise<boolean> {
+async function verifyKioskToken(token: string): Promise<false | { stationId: string }> {
   if (!firebaseApp) return false
   try {
     const claims = await getAuth(firebaseApp).verifyIdToken(token, true)
@@ -40,7 +43,8 @@ async function verifyKioskToken(token: string): Promise<boolean> {
     const tenant = firestore.collection('tenants').doc(tenantId)
     const [membership, station] = await firestore.getAll(tenant.collection('members').doc(uid), tenant.collection('stations').doc(stationId))
     const member = membership.data()
-    return member?.active === true && member.role === role && member.stationId === stationId && station.get('active') === true
+    if (member?.active !== true || member.role !== role || member.stationId !== stationId || station.get('active') !== true) return false
+    return { stationId }
   } catch {
     return false
   }
@@ -124,6 +128,20 @@ async function dispatch(request: IncomingMessage, response: ServerResponse) {
 
   if (url.pathname === '/api/health') return json(response, 200, { status: 'ok' })
   if (url.pathname === '/api/voice/status') return json(response, 200, voiceStatus)
+  if (url.pathname === '/api/bus-connections') {
+    const connections = getBusConnections(url.searchParams.get('stationId') ?? '')
+    if (!connections) return json(response, 400, { error: 'Unknown rail station' })
+    return json(response, 200, connections)
+  }
+
+  if (url.pathname === '/api/bus-rides') {
+    const from = url.searchParams.get('from') ?? ''
+    const to = url.searchParams.get('to') ?? ''
+    if (from === to || !stationIds.has(from) || !stationIds.has(to)) {
+      return json(response, 400, { error: 'Select two different rail stations' })
+    }
+    return json(response, 200, { from, to, rides: findDirectBusRides(from, to), source: busServiceSource })
+  }
 
   if (providerRoute) {
     if (request.headers['sec-fetch-site'] === 'cross-site') return json(response, 403, { error: 'Cross-site requests are unavailable' })
@@ -181,6 +199,7 @@ attachVoiceServer(server, {
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_LIVE_MODEL,
   verifyToken: verifyKioskToken,
+  stationId: env.VITE_STATION_ID,
   tools: {
     planJourney(originId, destinationId) {
       const journey = planJourney(originId, destinationId)
@@ -192,6 +211,22 @@ attachVoiceServer(server, {
     },
     searchStations(query) {
       return { stations: searchStations(query).slice(0, 8) }
+    },
+    getBusConnections(stationId) {
+      const connections = getBusConnections(stationId)
+      if (!connections) return { ok: false, message: 'Unknown rail station.' }
+      return {
+        ok: true,
+        station: connections.station,
+        departuresStatus: connections.departuresStatus,
+        routeCount: connections.verifiedRoutes.length,
+        verifiedRoutes: connections.verifiedRoutes.slice(0, 12).map(route => ({
+          id: route.id, name: route.name, kind: route.kind, sourceUrl: route.sourceUrl,
+          boarding: route.boarding.filter(stop => stop.railStationId === stationId).slice(0, 3),
+        })),
+        terminals: connections.terminals.map(({ name, relationship }) => ({ name, relationship })),
+        nearbyStops: connections.nearbyStops.slice(0, 6),
+      }
     },
     async getPassengerInfo(topic, stationId) {
       if (topic === 'fares') return { source: fareGuidance }

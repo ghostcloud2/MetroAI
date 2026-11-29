@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   maxVoiceTextLength, normalizeLanguage, voicePath,
-  type VoiceClientMessage, type VoiceServerMessage, type VoiceState,
+  type VoiceClientMessage, type VoicePanel, type VoiceServerMessage, type VoiceState,
 } from './protocol';
 
 type Captions = { passenger: string; assistant: string };
@@ -10,7 +10,7 @@ type VoiceOptions = {
   getToken?: () => Promise<string | undefined>;
   onMapStation?: (stationId: string) => void;
   onJourney?: (originId: string, destinationId: string) => void;
-  onPanel?: (panel: 'times' | 'tickets' | 'help') => void;
+  onPanel?: (panel: VoicePanel, stationId?: string) => void;
 };
 
 type VoiceSession = {
@@ -269,7 +269,7 @@ export function useVoice(options: VoiceOptions = {}) {
             optionsRef.current.onMapStation?.(message.stationId);
             break;
           case 'panel':
-            optionsRef.current.onPanel?.(message.panel);
+            optionsRef.current.onPanel?.(message.panel, message.stationId);
             break;
           case 'journey':
             optionsRef.current.onJourney?.(message.originId, message.destinationId);

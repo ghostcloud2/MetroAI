@@ -12,3 +12,5 @@ firestore-debug.log*
 storage-debug.log*
 /public/presence/
 /.metroai-local/
+
+__pycache__/

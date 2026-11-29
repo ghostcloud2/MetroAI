@@ -11,6 +11,10 @@ const namesAr: Record<LineId, string> = {
   purple: 'الخط البنفسجي',
 }
 
+export function getRailLineName(line: TransitLine, arabic: boolean) {
+  return arabic ? namesAr[line.id] : line.name
+}
+
 const labels = {
   en: { title: 'Rail lines', metro: 'Doha Metro', tram: 'Lusail Tram', airport: 'Airport and Al Wakra branches', open: 'Published route', partial: 'Partial service', suspended: 'Suspended', planned: 'Planned', shared: 'Some lines share track.' },
   ar: { title: 'خطوط السكك الحديدية', metro: 'مترو الدوحة', tram: 'ترام لوسيل', airport: 'فرعا المطار والوكرة', open: 'مسار منشور', partial: 'خدمة جزئية', suspended: 'معلّق', planned: 'قيد التخطيط', shared: 'تستخدم بعض الخطوط المسار نفسه.' },
@@ -45,7 +49,7 @@ export function RailLegend({ arabic, hidden, toggle }: {
                   <li key={line.id}>
                     <button type="button" data-status={status} aria-pressed={!hidden.has(line.id)} onClick={() => toggle(line.id)}>
                       <span className="station-map-legend-swatch" style={{ color: line.color }} aria-hidden />
-                      <span>{arabic ? namesAr[line.id] : line.name}
+                      <span>{getRailLineName(line, arabic)}
                         {line.id === 'red' && <small>{copy.airport}</small>}
                       </span>
                       <small>{copy[status]}</small>

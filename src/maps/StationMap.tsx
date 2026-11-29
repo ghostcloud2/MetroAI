@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { LngLatBounds, Map as MapInstance, NavigationControl, setWorkerCount, setWorkerUrl } from 'maplibre-gl'
 import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl'
-import type { FeatureCollection, LineString } from 'geojson'
+import type { FeatureCollection, LineString, Point } from 'geojson'
 import type { Journey, LineId } from '../transit'
 import { getJourneyCoordinates, journeyGeometry, networkGeometry, stationGeometry } from './geometry'
 import { stationLocations } from './stationLocations'
@@ -12,6 +12,7 @@ import { emptyBasemap, loadBasemap, mapColors } from './basemap'
 import type { Basemap, MapTheme } from './basemap'
 import { addBasemap, basemapSource, showBasemapLabels } from './webglBasemap'
 import { RailLegend } from './RailLegend'
+import { busMarkerColors, BusMapControls, mapBusStops } from './BusMapControls'
 import coastline from './coastline.json'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
@@ -25,6 +26,9 @@ interface StationMapProps {
   journey: Journey | null
   walking: WalkingRoute | null
   focusStationId?: string
+  busStationIds?: readonly string[]
+  showBusStopsInitially?: boolean
+  initialBusStopId?: string
   arabic: boolean
   onSelectStation: (stationId: string) => void
 }
@@ -33,12 +37,15 @@ const motionSetting = '(prefers-reduced-motion: reduce)'
 const routeSource = 'metroai-journey'
 const walkingSource = 'metroai-walking'
 const stationLayer = 'metroai-station-marker'
+const busSource = 'metroai-bus-stops'
+const busLayer = 'metroai-bus-stop-marker'
 const routeGlow = 'metroai-journey-glow'
 const railStatuses = ['planned', 'suspended', 'open'] as const
 const railSource = 'metroai-network'
 const hasSchematicTracks = networkGeometry.features.some((feature) => feature.properties.quality === 'schematic')
 const attribution = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
 const emptyLineCollection: FeatureCollection<LineString> = { type: 'FeatureCollection', features: [] }
+const emptyBusCollection: FeatureCollection<Point> = { type: 'FeatureCollection', features: [] }
 const networkBounds = stationGeometry.features.reduce((bounds, feature) => {
   const [longitude, latitude] = feature.geometry.coordinates
   return bounds.extend([longitude, latitude])
@@ -156,9 +163,31 @@ function addLayers(map: MapInstance, theme: MapTheme, local: boolean) {
       'circle-stroke-opacity': 0.85,
     },
   })
+  const busColors = busMarkerColors[theme]
+  map.addSource(busSource, { type: 'geojson', data: emptyBusCollection })
+  map.addLayer({
+    id: busLayer, source: busSource, type: 'circle',
+    paint: {
+      'circle-radius': ['case', ['get', 'selected'], 8, 5],
+      'circle-color': ['case', ['get', 'selected'], busColors.selected, busColors.fill],
+      'circle-stroke-width': 2,
+      'circle-stroke-color': busColors.border,
+    },
+  })
+  map.addLayer({
+    id: 'metroai-bus-stop-center', source: busSource, type: 'circle',
+    paint: {
+      'circle-radius': 1.8,
+      'circle-color': ['case', ['get', 'selected'], busColors.border, busColors.center],
+    },
+  })
+
 }
 
-export function StationMap({ journey, walking, focusStationId, arabic, onSelectStation }: StationMapProps) {
+export function StationMap({
+  journey, walking, focusStationId, busStationIds, showBusStopsInitially = false,
+  initialBusStopId, arabic, onSelectStation,
+}: StationMapProps) {
   const copy = getMapCopy(arabic)
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapInstance | null>(null)
@@ -170,7 +199,19 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
   const [styleVersion, setStyleVersion] = useState(0)
   const [basemap, setBasemap] = useState<Basemap>(emptyBasemap)
   const [hiddenLines, setHiddenLines] = useState<Set<LineId>>(() => new Set())
+  const [showBusStops, setShowBusStops] = useState(showBusStopsInitially || Boolean(initialBusStopId))
+  const [selectedBusStopId, setSelectedBusStopId] = useState(initialBusStopId ?? '')
+  const busStationScope = (busStationIds ?? [focusStationId]).filter(Boolean).join(',')
+  const nearbyBusStops = useMemo(() => showBusStops && busStationScope
+    ? mapBusStops(busStationScope.split(','), initialBusStopId) : [], [showBusStops, busStationScope, initialBusStopId])
+  const selectedBusStop = nearbyBusStops.find((entry) => entry.stop.id === selectedBusStopId)
   selectStation.current = onSelectStation
+
+  useEffect(() => {
+    if (!initialBusStopId) return
+    setShowBusStops(true)
+    setSelectedBusStopId(initialBusStopId)
+  }, [initialBusStopId])
 
   useEffect(() => {
     if (!container.current) return
@@ -223,6 +264,11 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
     map.on('click', (event) => {
       if (!map.getLayer(stationLayer)) return
       const { x, y } = event.point
+      const bus = map.getLayer(busLayer) && map.queryRenderedFeatures(event.point, { layers: [busLayer] })[0]
+      if (bus && typeof bus.properties?.id === 'string') {
+        setSelectedBusStopId(bus.properties.id)
+        return
+      }
       const feature = map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: [stationLayer] })[0]
       const id = feature?.properties?.id
       if (typeof id === 'string') selectStation.current(id)
@@ -335,6 +381,36 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
   }, [focusStationId, styleVersion])
 
   useEffect(() => {
+    const source = mapRef.current?.getSource<GeoJSONSource>(busSource)
+    source?.setData({
+      type: 'FeatureCollection',
+      features: nearbyBusStops.map(({ stop }) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [...stop.coordinates] },
+        properties: { id: stop.id, selected: stop.id === selectedBusStopId },
+      })),
+    })
+  }, [nearbyBusStops, selectedBusStopId, styleVersion])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map?.getSource(busSource) || !showBusStops || !busStationScope) return
+    const stop = selectedBusStop?.stop.coordinates
+    const supportingStation = selectedBusStop?.stationId ?? (
+      busStationScope.includes(',') ? undefined : busStationScope
+    )
+    const station = supportingStation && stationLocations[supportingStation]?.coordinates
+    const duration = window.matchMedia(motionSetting).matches ? 0 : 600
+    if (station && stop) {
+      map.fitBounds(new LngLatBounds(station, [...stop]), { padding: 53, maxZoom: 15.9, duration })
+    } else if (station) {
+      map.easeTo({ center: station, zoom: 14.15, duration })
+    } else if (stop) {
+      map.easeTo({ center: [...stop], zoom: 15.5, duration })
+    }
+  }, [busStationScope, selectedBusStop, showBusStops, styleVersion])
+
+  useEffect(() => {
     const map = mapRef.current
     if (!map || !journey || !map.getLayer(routeGlow)) return
     const preference = window.matchMedia(motionSetting)
@@ -378,12 +454,24 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
         theme={theme}
         basemap={basemap}
         hiddenLines={hiddenLines}
+        busStops={nearbyBusStops}
+        selectedBusStop={selectedBusStop}
+        busStationScope={showBusStops ? busStationScope : ''}
+        onSelectBusStop={setSelectedBusStopId}
         onSelectStation={onSelectStation}
       />}
       {mapState === 'loading' && <p className="station-map-loading" role="status">{copy.loadingMap}</p>}
-      {mapState !== 'loading' && <figcaption>
-        {copy.mapGuide}{hasSchematicTracks && ` ${copy.schematicTracks}`} {mapState !== 'provider' && (basemap.features.length ? copy.localMap : copy.localMapLite)}
-      </figcaption>}
+      {busStationScope && <BusMapControls
+        arabic={arabic}
+        expanded={showBusStops}
+        nearby={nearbyBusStops}
+        selected={selectedBusStop}
+        onToggle={() => {
+          setShowBusStops((current) => !current)
+          setSelectedBusStopId('')
+        }}
+        onSelect={setSelectedBusStopId}
+      />}
       <RailLegend arabic={arabic} hidden={hiddenLines} toggle={(line) => {
         setHiddenLines((previous) => {
           const next = new Set(previous)
@@ -392,6 +480,9 @@ export function StationMap({ journey, walking, focusStationId, arabic, onSelectS
           return next
         })
       }} />
+      {mapState !== 'loading' && <figcaption>
+        {copy.mapGuide}{hasSchematicTracks && ` ${copy.schematicTracks}`} {mapState !== 'provider' && (basemap.features.length ? copy.localMap : copy.localMapLite)}
+      </figcaption>}
     </figure>
   )
 }

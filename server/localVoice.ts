@@ -14,6 +14,7 @@ const maxSimultaneousTurns = 2;
 type SessionOptions = {
   microphone: boolean;
   language: string;
+  stationId?: string;
   send: (message: VoiceServerMessage) => void;
   sendAudio: (audio: Buffer) => void;
   onActivity: () => void;
@@ -52,9 +53,9 @@ export function createLocalVoiceProvider(options: LocalAssistantOptions = {}): L
       recognition: speech.recognition,
       synthesis: speech.synthesis,
     },
-    start({ microphone, language, send, sendAudio, onActivity }) {
+    start({ microphone, language, stationId, send, sendAudio, onActivity }) {
       const selectedLanguage = normalizeLanguage(language);
-      const assistant = createLocalAssistant(options);
+      const assistant = createLocalAssistant({ ...options, stationId: stationId ?? options.stationId });
       let preRoll: Buffer[] = [];
       let preRollLength = 0;
       let speakingLength = 0;

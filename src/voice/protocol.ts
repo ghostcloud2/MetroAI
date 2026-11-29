@@ -40,6 +40,8 @@ export function languageName(language: string): string {
 
 export const maxVoiceTextLength = 600;
 
+export type VoicePanel = 'times' | 'tickets' | 'help' | 'bus';
+
 export type VoiceClientMessage =
   | { type: 'start'; token?: string; language: string; microphone: boolean }
   | { type: 'text'; text: string };
@@ -48,7 +50,7 @@ export type VoiceServerMessage =
   | { type: 'ready' | 'reconnecting' | 'thinking' | 'interrupted' | 'turn-complete' }
   | { type: 'error'; message: string }
   | { type: 'caption'; speaker: 'passenger' | 'assistant'; text: string; finished: boolean }
-  | { type: 'panel'; panel: 'times' | 'tickets' | 'help' }
+  | { type: 'panel'; panel: VoicePanel; stationId?: string }
   | { type: 'station'; stationId: string }
   | { type: 'journey'; originId: string; destinationId: string };
 

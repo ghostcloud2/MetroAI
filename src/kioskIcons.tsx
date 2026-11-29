@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 const icons: Record<string, ReactNode> = {
   train: <><rect x="5" y="3" width="14" height="15" rx="4" /><path d="M5 11h14M9 18l-2 3m8-3 2 3M9 14.5h.01m6 0h.01" /></>,
+  bus: <><rect x="4" y="4" width="16" height="15" rx="3" /><path d="M4 11h16M7 19v2m10-2v2M8 15h.01m8 0h.01M2 8v4m20-4v4" /></>,
   pin: <><path d="M19 10c0 4.5-7 10-7 10s-7-5.5-7-10a7 7 0 1 1 14 0Z" /><circle cx="12" cy="10" r="2.2" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a16 16 0 0 1 0 18 16 16 0 0 1 0-18Z" /></>,
   mic: <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6" /></>,

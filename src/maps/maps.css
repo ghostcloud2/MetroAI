@@ -1,10 +1,14 @@
-.journey-planner {
+.journey-planner,
+.station-map {
   --journey-border: #32425c;
   --journey-field: #152138;
   --journey-card: #101c31;
   --journey-text: #eef3ff;
   --journey-muted: #b5c4df;
   --journey-accent: #a3dbff;
+}
+
+.journey-planner {
   display: grid;
   gap: 1rem;
   color: var(--journey-text);
@@ -28,7 +32,7 @@
 }
 
 .journey-planner input,
-.journey-planner select {
+:is(.journey-planner, .station-map) select {
   min-width: 0;
   width: 100%;
   min-height: 2.75rem;
@@ -45,7 +49,7 @@
   color: var(--journey-muted);
 }
 
-.journey-planner button:not(.maplibregl-ctrl button) {
+:is(.journey-planner, .station-map) button:not(.maplibregl-ctrl button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -62,16 +66,16 @@
   font-weight: 650;
 }
 
-.journey-planner button:not(.maplibregl-ctrl button):hover {
+:is(.journey-planner, .station-map) button:not(.maplibregl-ctrl button):hover {
   border-color: #78a5d3;
 }
 
-.journey-planner button:not(.maplibregl-ctrl button):disabled {
+:is(.journey-planner, .station-map) button:not(.maplibregl-ctrl button):disabled {
   opacity: 0.54;
   cursor: default;
 }
 
-.journey-planner :is(button, a, summary, input, select):focus-visible {
+:is(.journey-planner, .station-map) :is(button, a, summary, input, select):focus-visible {
   outline: 2px solid var(--journey-accent);
   outline-offset: 3px;
 }
@@ -314,7 +318,7 @@
   inset-inline-end: 0.55rem;
 }
 
-.journey-planner .station-map-fallback-zoom button {
+:is(.journey-planner, .station-map) .station-map-fallback-zoom button {
   min-height: 2.15rem;
   width: 2.15rem;
   padding: 0;
@@ -386,8 +390,8 @@
 
 .station-map-legend li + li { margin-top: 0.25rem; }
 
-.journey-planner .station-map-legend button:not(.maplibregl-ctrl button),
-.journey-planner .station-map-legend button:not(.maplibregl-ctrl button):hover {
+:is(.journey-planner, .station-map) .station-map-legend button:not(.maplibregl-ctrl button),
+:is(.journey-planner, .station-map) .station-map-legend button:not(.maplibregl-ctrl button):hover {
   display: grid;
   grid-template-columns: 0.7rem minmax(0, 1fr);
   width: 100%;
@@ -428,3 +432,45 @@
   justify-content: end;
   gap: 0.28rem;
 }
+
+.station-map-buses {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.54rem 0.72rem 0.63rem;
+  border-top: 1px solid var(--journey-border);
+  font-size: 0.72rem;
+  color: var(--journey-muted);
+}
+
+:is(.journey-planner, .station-map) .station-map-buses > button {
+  justify-self: start;
+  font-size: 0.74rem;
+  min-height: 2.4rem;
+}
+
+.station-map-bus-key {
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid #0d364b;
+  border-radius: 50%;
+  background: #57d5ee;
+  box-shadow: inset 0 0 0 2px #57d5ee, inset 0 0 0 4px #17435a;
+}
+
+.station-map-buses p { margin: 0; }
+
+.station-map-bus-picker,
+.station-map-bus-details {
+  display: grid;
+  gap: 0.32rem;
+}
+
+.station-map-bus-details {
+  padding: 0.58rem;
+  border: 1px solid var(--journey-border);
+  border-radius: 0.65rem;
+  background: var(--journey-field);
+}
+
+.station-map-bus-details strong { color: var(--journey-text); }
+.station-map-bus-details a { justify-self: start; color: var(--journey-accent); text-decoration: underline; }
