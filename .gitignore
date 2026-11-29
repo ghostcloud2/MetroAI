@@ -3,3 +3,14 @@ dist/
 .env
 .env.*
 !.env.example
+coverage/
+playwright-report/
+test-results/
+.firebaserc
+firebase-debug.log*
+firestore-debug.log*
+storage-debug.log*
+/public/presence/
+/.metroai-local/
+
+__pycache__/

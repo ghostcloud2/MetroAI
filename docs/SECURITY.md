@@ -1,0 +1,9 @@
+# Security
+
+Remote voice requires an exact configured HTTPS origin and an authenticated Firebase kiosk. The server verifies revocation, claims, active tenant membership and the active station assignment. The explicit loopback development mode is available only when the server binds locally. Keep Gemini and provider credentials in runtime secrets or an ignored `.env` file. Only public Firebase web configuration and other public build parameters use the `VITE_` prefix.
+
+Firestore rules check both token claims and the server-provisioned active membership record. Kiosks read public device notices for their assigned station. Operator writes are tenant-scoped and validated. Use a separate Firebase project per environment and grant Firebase Admin service identities the minimum permissions required to verify kiosk sessions and read their assignments.
+
+Voice enforces message size, protocol, origin, session and concurrency limits. Application allowlists route and information tools and validates their arguments. No tool can run commands, browse arbitrary URLs, request secrets or mutate transit data. A configured provider URL determines outbound destination, redirect following is disabled, response size is bounded, and requests time out. Walking takes coordinates only inside the configured Greater Doha bounds.
+
+The kiosk maintains offline caches of application assets. API responses carry `Cache-Control: no-store`. Embedded rendering is disabled, browser camera and microphone permissions are same-origin, and the Node app uses strict content types. At deployment, restrict external content origins based on chosen Firebase, maps and asset sources, and configure HSTS at TLS termination. Multi-tenant isolation must be verified on the deployed Firebase project before opening production enrollment.

@@ -1,0 +1,176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function slug(value) {
+      return value is string && value.matches('^[a-z0-9][a-z0-9-]{0,63}$');
+    }
+
+    function inTenant(tenant) {
+      return request.auth != null && slug(tenant) && request.auth.token.get('tenantId', '') == tenant;
+    }
+
+    function member(tenant) {
+      return get(/databases/$(database)/documents/tenants/$(tenant)/members/$(request.auth.uid)).data;
+    }
+
+    function hasRole(tenant, roles) {
+      return inTenant(tenant)
+        && request.auth.token.get('role', '') in roles
+        && member(tenant).active == true
+        && member(tenant).role == request.auth.token.role;
+    }
+
+    function operations(tenant) {
+      return hasRole(tenant, ['tenant-admin', 'operator']);
+    }
+
+    function validText(value, maximum) {
+      return value is string && value.size() > 0 && value.size() <= maximum;
+    }
+
+    function auditOnCreate(data) {
+      return data.revision == 1
+        && data.createdAt == request.time && data.updatedAt == request.time
+        && data.createdBy == request.auth.uid && data.updatedBy == request.auth.uid;
+    }
+
+    function auditOnUpdate(data) {
+      return data.revision == resource.data.revision + 1
+        && data.createdAt == resource.data.createdAt && data.updatedAt == request.time
+        && data.createdBy == resource.data.createdBy && data.updatedBy == request.auth.uid;
+    }
+
+    function stationShape(data) {
+      return data.keys().hasOnly(['name', 'active', 'revision', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
+        && validText(data.name, 120) && data.active is bool && data.revision is int;
+    }
+
+    function announcementShape(data) {
+      return data.keys().hasOnly(['title', 'body', 'stationId', 'status', 'revision', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
+        && validText(data.title, 120) && validText(data.body, 1200)
+        && (data.stationId == '' || slug(data.stationId))
+        && data.status in ['draft', 'published'] && data.revision is int;
+    }
+
+    function publicNoticeMatches(notice, announcement) {
+      return notice.keys().hasOnly(['title', 'body', 'stationId', 'updatedAt'])
+        && notice.title == announcement.title && notice.body == announcement.body
+        && notice.stationId == announcement.stationId && notice.updatedAt == announcement.updatedAt;
+    }
+
+    function noticeMatchesAnnouncement(tenant, id, announcement) {
+      let notice = /databases/$(database)/documents/tenants/$(tenant)/notices/$(id);
+      return announcement.status == 'published'
+        ? publicNoticeMatches(getAfter(notice).data, announcement)
+        : !existsAfter(notice);
+    }
+
+    function boundKiosk(tenant, station) {
+      return hasRole(tenant, ['kiosk']) && slug(station)
+        && request.auth.token.get('stationId', '') == station
+        && member(tenant).stationId == station;
+    }
+
+    function activeKiosk(tenant, station) {
+      return boundKiosk(tenant, station)
+        && get(/databases/$(database)/documents/tenants/$(tenant)/stations/$(station)).data.active == true;
+    }
+
+    function kioskCanReadNotice(tenant, station) {
+      let kioskStation = request.auth.token.get('stationId', '');
+      return (station == '' || station == kioskStation)
+        && activeKiosk(tenant, kioskStation);
+    }
+
+    function kioskOwnsSlot(tenant, uid) {
+      return inTenant(tenant) && uid == request.auth.uid
+        && activeKiosk(tenant, request.auth.token.get('stationId', ''));
+    }
+
+    function nonce(value) {
+      return value is string && value.matches('^[a-f0-9-]{36}$');
+    }
+
+    function newPassengerRequest(data) {
+      return data.keys().hasOnly(['requestId', 'stationId', 'category', 'status', 'requestedAt', 'updatedAt'])
+        && nonce(data.requestId) && data.stationId == request.auth.token.stationId
+        && data.category in ['general', 'accessibility', 'language']
+        && data.status == 'requested' && data.requestedAt == request.time && data.updatedAt == request.time;
+    }
+
+    function operatorRequestChange(data) {
+      return data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy'])
+        && data.updatedAt == request.time && data.updatedBy == request.auth.uid
+        && ((resource.data.status == 'requested' && data.status == 'acknowledged')
+          || (resource.data.status == 'acknowledged' && data.status == 'resolved'));
+    }
+
+    function feedbackShape(data) {
+      return data.keys().hasOnly(['submissionId', 'stationId', 'total', 'helpful', 'updatedAt'])
+        && nonce(data.submissionId) && data.stationId == request.auth.token.stationId
+        && data.total is int && data.helpful is int && data.updatedAt == request.time;
+    }
+
+    match /tenants/{tenant} {
+      match /members/{uid} {
+        allow get: if inTenant(tenant) && uid == request.auth.uid;
+      }
+
+      match /stations/{station} {
+        allow get: if operations(tenant) || boundKiosk(tenant, station);
+        allow list: if operations(tenant) && request.query.limit <= 100;
+        allow create: if hasRole(tenant, ['tenant-admin']) && slug(station)
+          && stationShape(request.resource.data) && auditOnCreate(request.resource.data);
+        allow update: if hasRole(tenant, ['tenant-admin']) && slug(station)
+          && stationShape(request.resource.data) && auditOnUpdate(request.resource.data);
+      }
+
+      match /announcements/{id} {
+        allow get: if operations(tenant);
+        allow list: if operations(tenant) && request.query.limit <= 100;
+        allow create: if operations(tenant) && announcementShape(request.resource.data)
+          && auditOnCreate(request.resource.data) && noticeMatchesAnnouncement(tenant, id, request.resource.data);
+        allow update: if operations(tenant) && announcementShape(request.resource.data)
+          && auditOnUpdate(request.resource.data) && noticeMatchesAnnouncement(tenant, id, request.resource.data);
+      }
+
+      match /notices/{id} {
+        function linkedAnnouncement() {
+          return getAfter(/databases/$(database)/documents/tenants/$(tenant)/announcements/$(id)).data;
+        }
+
+        allow get: if inTenant(tenant) && kioskCanReadNotice(tenant, resource.data.stationId);
+        allow list: if inTenant(tenant) && request.query.limit <= 25
+          && kioskCanReadNotice(tenant, resource.data.stationId);
+        allow create, update: if operations(tenant) && linkedAnnouncement().status == 'published'
+          && request.resource.data.updatedAt == request.time
+          && publicNoticeMatches(request.resource.data, linkedAnnouncement());
+        allow delete: if operations(tenant) && linkedAnnouncement().status == 'draft'
+          && linkedAnnouncement().updatedAt == request.time;
+      }
+
+      match /assistance/{uid} {
+        allow get: if operations(tenant) || kioskOwnsSlot(tenant, uid);
+        allow list: if operations(tenant) && request.query.limit <= 100;
+        allow create: if kioskOwnsSlot(tenant, uid) && newPassengerRequest(request.resource.data);
+        allow update: if (operations(tenant) && operatorRequestChange(request.resource.data))
+          || (kioskOwnsSlot(tenant, uid) && newPassengerRequest(request.resource.data)
+            && resource.data.status == 'resolved' && request.resource.data.requestId != resource.data.requestId
+            && request.time >= resource.data.requestedAt + duration.value(60, 's'));
+      }
+
+      match /feedback/{uid} {
+        allow get: if operations(tenant) || kioskOwnsSlot(tenant, uid);
+        allow list: if operations(tenant) && request.query.limit <= 100;
+        allow create: if kioskOwnsSlot(tenant, uid) && feedbackShape(request.resource.data)
+          && request.resource.data.total == 1 && request.resource.data.helpful in [0, 1];
+        allow update: if kioskOwnsSlot(tenant, uid) && feedbackShape(request.resource.data)
+          && request.resource.data.submissionId != resource.data.submissionId
+          && request.resource.data.total == resource.data.total + 1
+          && request.resource.data.helpful in [resource.data.helpful, resource.data.helpful + 1]
+          && request.time >= resource.data.updatedAt + duration.value(30, 's');
+      }
+    }
+  }
+}

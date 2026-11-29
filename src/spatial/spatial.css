@@ -1,0 +1,47 @@
+.spatial-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.spatial-scene canvas {
+  display: block;
+}
+
+.spatial-fallback {
+  position: absolute;
+  inset: 12% 12% 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center 52%, #5b779a42, transparent 60%);
+}
+
+.spatial-fallback > div {
+  position: relative;
+  width: min(26%, 8rem);
+  height: 35%;
+  margin-bottom: 34%;
+  border-radius: 44% 44% 49% 49%;
+  background: linear-gradient(145deg, #536781, #b6c0d3 33%, #7787a5 52%, #2c3852 82%);
+  box-shadow: 0 0 42px #719cd463;
+}
+
+.spatial-fallback > div::after {
+  position: absolute;
+  content: '';
+  top: 91%;
+  left: 50%;
+  width: 235%;
+  height: 145%;
+  transform: translateX(-50%);
+  border-radius: 43% 43% 29% 29%;
+  background: linear-gradient(131deg, #64435b, #4a2847 36%, #221a32 64%, #3d4d6b 100%);
+}
+
+.portrait-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
